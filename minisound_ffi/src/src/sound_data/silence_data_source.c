@@ -14,29 +14,20 @@ static ma_result silence_data_source_on_read(
 ) {
     SilenceDataSource *const self = v_self;
 
-    ma_uint64 const remain_len_frames =
-        self->_pos_frames <= self->_config.len_frames
-            ? self->_config.len_frames - 1 - self->_pos_frames
-            : 0;
-    if (data_len_frames > remain_len_frames)
-        data_len_frames = remain_len_frames;
+    ma_uint64 const remain_len_frames = self->_pos_frames <= self->_config.len_frames
+                                          ? self->_config.len_frames - 1 - self->_pos_frames
+                                          : 0;
+    if (data_len_frames > remain_len_frames) data_len_frames = remain_len_frames;
 
     self->_pos_frames += data_len_frames;
 
-    ma_silence_pcm_frames(
-        data,
-        data_len_frames,
-        self->_config.format,
-        self->_config.channel_count
-    );
+    ma_silence_pcm_frames(data, data_len_frames, self->_config.format, self->_config.channel_count);
 
     return *out_read_data_len_frames = data_len_frames, MA_SUCCESS;
 }
 
-static ma_result silence_data_source_on_seek(
-    ma_data_source *const v_self,
-    ma_uint64 const new_pos_frames
-) {
+static ma_result
+silence_data_source_on_seek(ma_data_source *const v_self, ma_uint64 const new_pos_frames) {
     SilenceDataSource *const self = v_self;
 
     self->_pos_frames = new_pos_frames;
@@ -54,8 +45,7 @@ static ma_result silence_data_source_on_get_data_format(
 ) {
     SilenceDataSource const *const self = v_self;
 
-    return *out_format = self->_config.format,
-           *out_channels = self->_config.channel_count,
+    return *out_format = self->_config.format, *out_channels = self->_config.channel_count,
            *out_sample_rate = self->_config.sample_rate,
            ma_channel_map_init_standard(
                ma_standard_channel_map_default,
@@ -66,19 +56,15 @@ static ma_result silence_data_source_on_get_data_format(
            MA_SUCCESS;
 }
 
-static ma_result silence_data_source_on_get_cursor(
-    ma_data_source *const v_self,
-    ma_uint64 *const out_cursor
-) {
+static ma_result
+silence_data_source_on_get_cursor(ma_data_source *const v_self, ma_uint64 *const out_cursor) {
     SilenceDataSource const *const self = v_self;
 
     return *out_cursor = self->_pos_frames, MA_SUCCESS;
 }
 
-static ma_result silence_data_source_on_get_len(
-    ma_data_source *const v_self,
-    ma_uint64 *const out_len
-) {
+static ma_result
+silence_data_source_on_get_len(ma_data_source *const v_self, ma_uint64 *const out_len) {
     SilenceDataSource const *const self = v_self;
 
     return *out_len = self->_config.len_frames, MA_SUCCESS;
@@ -120,14 +106,11 @@ Result silence_data_source_init(
 
     ma_data_source_config ds_config = ma_data_source_config_init();
     ds_config.vtable = &vtbl;
-    if (ma_data_source_init(&ds_config, &self->_ds) != MA_SUCCESS)
-        return UnknownErr;
+    if (ma_data_source_init(&ds_config, &self->_ds) != MA_SUCCESS) return UnknownErr;
 
     self->_config = *config;
     self->_pos_frames = 0;
 
     return Ok;
 }
-void silence_data_source_uninit(SilenceDataSource *const self) {
-    ma_data_source_uninit(&self->_ds);
-}
+void silence_data_source_uninit(SilenceDataSource *const self) { ma_data_source_uninit(&self->_ds); }

@@ -13,11 +13,11 @@ typedef struct SilenceDataSourceConfig {
 } SilenceDataSourceConfig;
 
 SilenceDataSourceConfig silence_data_source_config(
-    ma_format const format,
-    ma_uint32 const sample_rate,
-    ma_uint32 const channel_count,
+    ma_format format,
+    ma_uint32 sample_rate,
+    ma_uint32 channel_count,
 
-    ma_uint64 const len_frames
+    ma_uint64 len_frames
 );
 
 typedef struct SilenceDataSource {
@@ -27,10 +27,7 @@ typedef struct SilenceDataSource {
     ma_uint64 _pos_frames;
 } SilenceDataSource;
 
-Result silence_data_source_init(
-    SilenceDataSource *const self,
-    SilenceDataSourceConfig const *const config
-);
-void silence_data_source_uninit(SilenceDataSource *const self);
+Result silence_data_source_init(SilenceDataSource *self, SilenceDataSourceConfig const *config);
+void silence_data_source_uninit(SilenceDataSource *self);
 
 #endif

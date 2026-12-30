@@ -16,11 +16,12 @@ class FfiRec implements PlatformRec {
 
   @override
   void dispose() {
+    if (_dataPtr.value != nullptr) malloc.free(_dataPtr.value);
     malloc.free(_dataPtr);
     malloc.free(_dataSizePtr);
 
     _binds.rec_uninit(_self);
-    malloc.free(_self);
+    _binds.rec_dealloc(_self);
   }
 
   @override

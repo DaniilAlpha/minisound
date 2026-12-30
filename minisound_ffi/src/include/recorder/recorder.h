@@ -11,30 +11,29 @@
 #include "rec.h"
 
 typedef struct Recorder Recorder;
-typedef void
-RecorderOnDataFn(size_t const pos, uint8_t *const data, size_t const data_size);
+typedef void RecorderOnDataFn(size_t pos, uint8_t *data, size_t data_size);
 
-EXPORT Recorder *recorder_alloc(size_t const max_rec_count);
-EXPORT Result recorder_init(Recorder *const self, uint32_t const period_ms);
-EXPORT void recorder_uninit(Recorder *const self);
+EXPORT Recorder *recorder_alloc(size_t max_rec_count);
+EXPORT Result recorder_init(Recorder *self, uint32_t period_ms);
+EXPORT void recorder_uninit(Recorder *self);
+EXPORT void recorder_dealloc(Recorder *self);
 
-EXPORT bool
-recorder_get_is_recording(Recorder const *const self, Rec const *const rec);
+EXPORT bool recorder_get_is_recording(Recorder const *self, Rec const *rec);
 
-EXPORT Result recorder_start(Recorder *const self);
+EXPORT Result recorder_start(Recorder *self);
 
 EXPORT Result recorder_save_rec(
-    Recorder *const self,
-    Rec *const rec,
-    AudioEncoding const encoding,
-    SampleFormat const sample_format,
-    uint32_t const channel_count,
-    uint32_t const sample_rate,
+    Recorder *self,
+    Rec *rec,
+    AudioEncoding encoding,
+    SampleFormat sample_format,
+    uint32_t channel_count,
+    uint32_t sample_rate,
 
-    uint8_t **const data_ptr,
-    size_t *const data_size_ptr
+    uint8_t **data_ptr,
+    size_t *data_size_ptr
 );
-EXPORT Result recorder_resume_rec(Recorder *const self, Rec *const rec);
-EXPORT Result recorder_pause_rec(Recorder *const self, Rec const *const rec);
+EXPORT Result recorder_resume_rec(Recorder *self, Rec *rec);
+EXPORT Result recorder_pause_rec(Recorder *self, Rec const *rec);
 
 #endif

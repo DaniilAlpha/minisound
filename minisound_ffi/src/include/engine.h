@@ -11,23 +11,15 @@
 typedef struct Engine Engine;
 
 EXPORT Engine *engine_alloc(void);
-EXPORT Result engine_init(Engine *const self, uint32_t const period_ms);
-EXPORT void engine_uninit(Engine *const self);
+EXPORT Result engine_init(Engine *self, uint32_t period_ms);
+EXPORT void engine_uninit(Engine *self);
+EXPORT void engine_dealloc(Engine *self);
 
-EXPORT Result engine_start(Engine *const self);
+EXPORT Result engine_start(Engine *self);
 
-EXPORT Result engine_load_sound(
-    Engine *const self,
-    Sound *const sound,
-    uint8_t const *const data,
-    size_t const data_size
-);
-EXPORT Result engine_generate_waveform(Engine *const self, Sound *const sound);
-EXPORT Result engine_generate_noise(
-    Engine *const self,
-    Sound *const sound,
-    NoiseType const type
-);
-EXPORT Result engine_generate_pulse(Engine *const self, Sound *const sound);
+EXPORT Result engine_load_sound(Engine *self, Sound *sound, uint8_t const *data, size_t data_size);
+EXPORT Result engine_generate_waveform(Engine *self, Sound *sound);
+EXPORT Result engine_generate_noise(Engine *self, Sound *sound, NoiseType type);
+EXPORT Result engine_generate_pulse(Engine *self, Sound *sound);
 
 #endif

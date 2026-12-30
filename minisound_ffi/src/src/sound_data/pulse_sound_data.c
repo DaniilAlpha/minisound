@@ -21,9 +21,7 @@ struct PulseSoundData {
     ma_pulsewave pulsewave;
 };
 
-static ma_data_source *pulse_sound_data_get_ds(PulseSoundData *const self) {
-    return &self->ds;
-}
+static ma_data_source *pulse_sound_data_get_ds(PulseSoundData *const self) { return &self->ds; }
 
 static ma_result pulse_sound_data_on_read(
     ma_data_source *const v_self,
@@ -38,14 +36,9 @@ static ma_result pulse_sound_data_on_read(
         out_read_data_len_frames
     );
 }
-static ma_result pulse_sound_data_on_seek(
-    ma_data_source *const v_self,
-    ma_uint64 const new_pos_frames
-) {
-    return ma_pulsewave_seek_to_pcm_frame(
-        &((PulseSoundData *)v_self)->pulsewave,
-        new_pos_frames
-    );
+static ma_result
+pulse_sound_data_on_seek(ma_data_source *const v_self, ma_uint64 const new_pos_frames) {
+    return ma_pulsewave_seek_to_pcm_frame(&((PulseSoundData *)v_self)->pulsewave, new_pos_frames);
 }
 static ma_result pulse_sound_data_on_get_data_format(
     ma_data_source *const v_self,
@@ -68,10 +61,8 @@ static ma_result pulse_sound_data_on_get_data_format(
            ),
            MA_SUCCESS;
 }
-static ma_result pulse_sound_data_on_get_cursor(
-    ma_data_source *const v_self,
-    ma_uint64 *const out_cursor
-) {
+static ma_result
+pulse_sound_data_on_get_cursor(ma_data_source *const v_self, ma_uint64 *const out_cursor) {
     return ma_data_source_get_cursor_in_pcm_frames(
         &((PulseSoundData *)v_self)->pulsewave.waveform,
         out_cursor
@@ -82,20 +73,12 @@ static ma_result pulse_sound_data_on_get_cursor(
  ** public **
  ************/
 
-PulseSoundData *pulse_sound_data_alloc(void) {
-    return malloc0(sizeof(PulseSoundData));
-}
+PulseSoundData *pulse_sound_data_alloc(void) { return malloc0(sizeof(PulseSoundData)); }
 Result pulse_sound_data_init(PulseSoundData *const self) {
     ma_result r;
 
-    ma_pulsewave_config const config = ma_pulsewave_config_init(
-        ma_format_f32,
-        1,
-        48000,
-        0.5,
-        DEFAULT_AMPLITUDE,
-        0.0
-    );
+    ma_pulsewave_config const config =
+        ma_pulsewave_config_init(ma_format_f32, 1, 48000, 0.5, DEFAULT_AMPLITUDE, 0.0);
 
     static ma_data_source_vtable const vtbl = {
         .onRead = pulse_sound_data_on_read,
@@ -109,13 +92,11 @@ Result pulse_sound_data_init(PulseSoundData *const self) {
     ma_data_source_config ds_config = ma_data_source_config_init();
     ds_config.vtable = &vtbl;
     if ((r = ma_data_source_init(&ds_config, &self->ds)) != MA_SUCCESS)
-        return error("miniaudio ds initialization error (code: %i)!", r),
-               UnknownErr;
+        return error("miniaudio ds initialization error (code: %i)!", r), UnknownErr;
 
     if ((r = ma_pulsewave_init(&config, &self->pulsewave)) != MA_SUCCESS)
         return ma_data_source_uninit(&self->ds),
-               error("miniaudio pulsewave initializatoin error (code: %i)!", r),
-               UnknownErr;
+               error("miniaudio pulsewave initializatoin error (code: %i)!", r), UnknownErr;
 
     return Ok;
 }
@@ -123,6 +104,7 @@ void pulse_sound_data_uninit(PulseSoundData *const self) {
     ma_data_source_uninit(&self->ds);
     ma_pulsewave_uninit(&self->pulsewave);
 }
+void pulse_sound_data_dealloc(PulseSoundData *const self) { free(self); }
 
 double pulse_sound_data_get_freq(PulseSoundData *const self) {
     return self->pulsewave.config.frequency;
@@ -134,10 +116,7 @@ void pulse_sound_data_set_freq(PulseSoundData *const self, double const value) {
 double pulse_sound_data_get_duty_cycle(PulseSoundData *const self) {
     return self->pulsewave.config.dutyCycle;
 }
-void pulse_sound_data_set_duty_cycle(
-    PulseSoundData *const self,
-    double const value
-) {
+void pulse_sound_data_set_duty_cycle(PulseSoundData *const self, double const value) {
     ma_pulsewave_set_duty_cycle(&self->pulsewave, value);
 }
 

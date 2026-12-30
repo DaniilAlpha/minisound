@@ -14,7 +14,7 @@
 // after the generated code, you will need to define   var Module = {};
 // before the code. Then that object will be used in the code, and you
 // can continue to use Module afterwards as well.
-var Module = globalThis.Module || (typeof Module != "undefined" ? Module : {});
+var Module = globalThis.Module || (typeof Module !== "undefined" ? Module : {});
 
 // The way we signal to a worker that it is hosting a pthread is to construct
 // it with a specific name.
@@ -26,7 +26,7 @@ var ENVIRONMENT_IS_AUDIO_WORKLET = !!globalThis.AudioWorkletGlobalScope;
 if (ENVIRONMENT_IS_AUDIO_WORKLET) ENVIRONMENT_IS_WASM_WORKER = true;
 
 // Determine the runtime environment we are in. You can customize this by
-// setting the ENVIRONMENT setting at compile time (see settings.js).
+// setting the ENVIRONMENT setting at compile time.
 // Attempt to auto-detect the environment
 var ENVIRONMENT_IS_WEB = !!globalThis.window;
 
@@ -38,16 +38,27 @@ var ENVIRONMENT_IS_NODE = globalThis.process?.versions?.node && globalThis.proce
 
 var ENVIRONMENT_IS_SHELL = !ENVIRONMENT_IS_WEB && !ENVIRONMENT_IS_NODE && !ENVIRONMENT_IS_WORKER && !ENVIRONMENT_IS_AUDIO_WORKLET;
 
+// Three configurations we can be running in:
+// 1) We could be the application main() thread running in the main JS UI thread. (ENVIRONMENT_IS_WORKER == false and ENVIRONMENT_IS_PTHREAD == false)
+// 2) We could be the application main() running directly in a worker. (ENVIRONMENT_IS_WORKER == true, ENVIRONMENT_IS_PTHREAD == false)
+// 3) We could be an application pthread running in a worker. (ENVIRONMENT_IS_WORKER == true and ENVIRONMENT_IS_PTHREAD == true)
+// The way we signal to a worker that it is hosting a pthread is to construct
+// it with a specific name.
+var ENVIRONMENT_IS_PTHREAD = ENVIRONMENT_IS_WORKER && globalThis.name == "em-pthread";
+
 if (ENVIRONMENT_IS_NODE) {
   var worker_threads = require("node:worker_threads");
-  global.Worker = worker_threads.Worker;
+  globalThis.Worker = worker_threads.Worker;
   ENVIRONMENT_IS_WORKER = !worker_threads.isMainThread;
-  ENVIRONMENT_IS_WASM_WORKER = ENVIRONMENT_IS_WORKER && worker_threads["workerData"] == "em-ww";
+  // Under node we set `workerData` to `em-pthread` to signal that the worker
+  // is hosting a pthread.
+  ENVIRONMENT_IS_PTHREAD = ENVIRONMENT_IS_WORKER && worker_threads.workerData == "em-pthread";
+  ENVIRONMENT_IS_WASM_WORKER = ENVIRONMENT_IS_WORKER && worker_threads.workerData == "em-ww";
 }
 
 // --pre-jses are emitted after the Module integration code, so that they can
 // refer to Module (if they choose; they can also define Module)
-var arguments_ = [];
+var programArgs = [];
 
 var thisProgram = "./this.program";
 
@@ -59,7 +70,7 @@ var quit_ = (status, toThrow) => {
 // before the page load. In non-MODULARIZE modes generate it here.
 var _scriptName = globalThis.document?.currentScript?.src;
 
-if (typeof __filename != "undefined") {
+if (typeof __filename !== "undefined") {
   // Node
   _scriptName = __filename;
 } else if (ENVIRONMENT_IS_WORKER) {
@@ -101,9 +112,9 @@ if (ENVIRONMENT_IS_NODE) {
   if (process.argv.length > 1) {
     thisProgram = process.argv[1].replace(/\\/g, "/");
   }
-  arguments_ = process.argv.slice(2);
+  programArgs = process.argv.slice(2);
   // MODULARIZE will export the module in the proper place outside, we don't need to export here
-  if (typeof module != "undefined") {
+  if (typeof module !== "undefined") {
     module["exports"] = Module;
   }
   quit_ = (status, toThrow) => {
@@ -117,7 +128,9 @@ if (ENVIRONMENT_IS_WEB || ENVIRONMENT_IS_WORKER) {
   try {
     scriptDirectory = new URL(".", _scriptName).href;
   } catch {}
-  {
+  // Differentiate the Web Worker from the Node Worker case, as reading must
+  // be done differently.
+  if (!ENVIRONMENT_IS_NODE) {
     // include: web_or_worker_shell_read.js
     if (ENVIRONMENT_IS_WORKER) {
       readBinary = url => {
@@ -173,7 +186,7 @@ var defaultPrintErr = console.error.bind(console);
 
 if (ENVIRONMENT_IS_NODE) {
   var utils = require("node:util");
-  var stringify = a => typeof a == "object" ? utils.inspect(a) : a;
+  var stringify = a => typeof a === "object" ? utils.inspect(a) : a;
   defaultPrint = (...args) => fs.writeSync(1, args.map(stringify).join(" ") + "\n");
   defaultPrintErr = (...args) => fs.writeSync(2, args.map(stringify).join(" ") + "\n");
 }
@@ -191,11 +204,10 @@ var err = defaultPrintErr;
 //    site/build/text/docs/api_reference/preamble.js.txt
 // You can also build docs locally as HTML or other formats in site/
 // An online HTML version (which may be of a different version of Emscripten)
-//    is up at http://kripken.github.io/emscripten-site/docs/api_reference/preamble.js.html
+//    is up at https://emscripten.org/docs/api_reference/preamble.js.html
 var wasmBinary;
 
 // Wasm globals
-// For sending to workers.
 var wasmModule;
 
 //========================================
@@ -229,10 +241,23 @@ var EXITSTATUS;
  */ var isFileURI = filename => filename.startsWith("file://");
 
 // include: runtime_common.js
+// include: runtime_exceptions.js
+// Base Emscripten EH error class
+class EmscriptenEH {}
+
+class EmscriptenSjLj extends EmscriptenEH {}
+
+// end include: runtime_exceptions.js
+// include: runtime_debug.js
+// end include: runtime_debug.js
 // include: runtime_stack_check.js
+const stackCookie1 = 34821223;
+
+const stackCookie2 = 2310721022;
+
 // Initializes the stack cookie. Called at the startup of main and at the startup of each thread in pthreads mode.
 function writeStackCookie() {
-  var max = _emscripten_stack_get_end();
+  let max = _emscripten_stack_get_end();
   // If the stack ends at address zero we write our cookies 4 bytes into the
   // stack.  This prevents interference with SAFE_HEAP and ASAN which also
   // monitor writes to address zero.
@@ -242,36 +267,36 @@ function writeStackCookie() {
   // The stack grow downwards towards _emscripten_stack_get_end.
   // We write cookies to the final two words in the stack and detect if they are
   // ever overwritten.
-  (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((max) >> 2), "storing")] = 34821223;
-  (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((max) + (4)) >> 2), "storing")] = 2310721022;
+  (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((max) >> 2), "storing"))] = stackCookie1;
+  (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((max) + (4)) >> 2), "storing"))] = stackCookie2;
+}
+
+function u32ToHexString(num) {
+  return "0x" + (num >>> 0).toString(16).padStart(8, "0");
 }
 
 function checkStackCookie() {
   if (ABORT) return;
-  var max = _emscripten_stack_get_end();
+  let max = _emscripten_stack_get_end();
   // See writeStackCookie().
   if (max == 0) {
     max += 4;
   }
-  var cookie1 = (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((max) >> 2), "loading")];
-  var cookie2 = (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((max) + (4)) >> 2), "loading")];
-  if (cookie1 != 34821223 || cookie2 != 2310721022) {
-    abort(`Stack overflow! Stack cookie has been overwritten at ${ptrToString(max)}, expected hex dwords 0x89BACDFE and 0x2135467, but received ${ptrToString(cookie2)} ${ptrToString(cookie1)}`);
+  const val1 = (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((max) >> 2), "loading"))];
+  const val2 = (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((max) + (4)) >> 2), "loading"))];
+  if (val1 != stackCookie1 || val2 != stackCookie2) {
+    abort(`Stack overflow! Stack cookie has been overwritten at ${ptrToString(max)}, expected hex dwords ${u32ToHexString(stackCookie2)} and ${u32ToHexString(stackCookie1)}, but received ${u32ToHexString(val2)} ${u32ToHexString(val1)}`);
   }
 }
 
 // end include: runtime_stack_check.js
-// include: runtime_exceptions.js
-// end include: runtime_exceptions.js
-// include: runtime_debug.js
-// end include: runtime_debug.js
 // include: runtime_safe_heap.js
 function SAFE_HEAP_INDEX(arr, idx, action) {
   const bytes = arr.BYTES_PER_ELEMENT;
   const dest = idx * bytes;
   if (idx <= 0) abort(`segmentation fault ${action} ${bytes} bytes at address ${dest}`);
   if (runtimeInitialized) {
-    var brk = _sbrk(0);
+    const brk = _sbrk(0);
     if (dest + bytes > brk) abort(`segmentation fault, exceeded the top of the available dynamic heap when ${action} ${bytes} bytes at address ${dest}. DYNAMICTOP=${brk}`);
     if (brk < _emscripten_stack_get_base()) abort(`brk >= _emscripten_stack_get_base() (brk=${brk}, _emscripten_stack_get_base()=${_emscripten_stack_get_base()})`);
     // sbrk-managed memory must be above the stack
@@ -298,10 +323,10 @@ function growMemViews() {
   }
 }
 
-if (ENVIRONMENT_IS_NODE && (ENVIRONMENT_IS_WASM_WORKER)) {
+if (ENVIRONMENT_IS_NODE && (ENVIRONMENT_IS_PTHREAD || ENVIRONMENT_IS_WASM_WORKER)) {
   // Create as web-worker-like an environment as we can.
   globalThis.self = globalThis;
-  var parentPort = worker_threads["parentPort"];
+  var parentPort = worker_threads.parentPort;
   // Deno and Bun already have `postMessage` defined on the global scope and
   // deliver messages to `globalThis.onmessage`, so we must not duplicate that
   // behavior here if `postMessage` is already present.
@@ -309,7 +334,7 @@ if (ENVIRONMENT_IS_NODE && (ENVIRONMENT_IS_WASM_WORKER)) {
     parentPort.on("message", msg => globalThis.onmessage?.({
       data: msg
     }));
-    globalThis.postMessage = msg => parentPort["postMessage"](msg);
+    globalThis.postMessage = msg => parentPort.postMessage(msg);
   }
   // Node.js Workers do not pass postMessage()s and uncaught exception events to the parent
   // thread necessarily in the same order where they were generated in sequential program order.
@@ -318,7 +343,7 @@ if (ENVIRONMENT_IS_NODE && (ENVIRONMENT_IS_WASM_WORKER)) {
   // to the same postMessage pipe that other messages use.
   process.on("uncaughtException", err => {
     postMessage({
-      cmd: "uncaughtException",
+      cmd: CMD_UNCAUGHT_EXN,
       error: err
     });
     // Also shut down the Worker to match the same semantics as if this uncaughtException
@@ -414,7 +439,7 @@ if (ENVIRONMENT_IS_AUDIO_WORKLET) {
         // be full if we allocate all the available space) leaving room for a
         // single AudioSampleFrame as a minimum. There's an arbitrary maximum of
         // 64 frames, for the case where a multi-MB stack is passed.
-        this.outputViews = new Array(Math.min(((wwParams.stackSize - 16) / this.bytesPerChannel) | 0, /*sensible limit*/ 64));
+        this.outputViews = new Array(Math.min(((wwParams.stackSize - STACK_ALIGN) / this.bytesPerChannel) | 0, /*sensible limit*/ 64));
         this.createOutputViews();
       }
       /**
@@ -442,7 +467,6 @@ if (ENVIRONMENT_IS_AUDIO_WORKLET) {
      * @param {Object} parameters
      */ process(inputList, outputList, parameters) {
         // Recreate the output views if the heap has changed
-        // TODO: add support for GROWABLE_ARRAYBUFFERS
         if ((growMemViews(), HEAPF32).buffer != this.outputViews[0].buffer) {
           this.createOutputViews();
         }
@@ -491,9 +515,9 @@ if (ENVIRONMENT_IS_AUDIO_WORKLET) {
         var /*const*/ inputsPtr = structPtr;
         for (entry of inputList) {
           // Write the AudioSampleFrame struct instance
-          (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((structPtr) >> 2), "storing")] = entry.length;
-          (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((structPtr) + (4)) >> 2), "storing")] = this.samplesPerChannel;
-          (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((structPtr) + (8)) >> 2), "storing")] = dataPtr;
+          (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((structPtr) >> 2), "storing"))] = entry.length;
+          (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((structPtr) + (4)) >> 2), "storing"))] = this.samplesPerChannel;
+          (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((structPtr) + (8)) >> 2), "storing"))] = dataPtr;
           structPtr += 12;
           // Marshal the input audio sample data for each audio channel of this input
           for (subentry of entry) {
@@ -506,8 +530,8 @@ if (ENVIRONMENT_IS_AUDIO_WORKLET) {
         var /*const*/ paramsPtr = structPtr;
         for (entry = 0; subentry = parameters[entry++]; ) {
           // Write the AudioParamFrame struct instance
-          (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((structPtr) >> 2), "storing")] = subentry.length;
-          (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((structPtr) + (4)) >> 2), "storing")] = dataPtr;
+          (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((structPtr) >> 2), "storing"))] = subentry.length;
+          (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((structPtr) + (4)) >> 2), "storing"))] = dataPtr;
           structPtr += 8;
           // Marshal the audio parameters array
           (growMemViews(), HEAPF32).set(subentry, ((dataPtr) >> 2));
@@ -520,9 +544,9 @@ if (ENVIRONMENT_IS_AUDIO_WORKLET) {
         var /*const*/ outputsPtr = structPtr;
         for (entry of outputList) {
           // Write the AudioSampleFrame struct instance
-          (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((structPtr) >> 2), "storing")] = entry.length;
-          (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((structPtr) + (4)) >> 2), "storing")] = this.samplesPerChannel;
-          (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((structPtr) + (8)) >> 2), "storing")] = dataPtr;
+          (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((structPtr) >> 2), "storing"))] = entry.length;
+          (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((structPtr) + (4)) >> 2), "storing"))] = this.samplesPerChannel;
+          (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((structPtr) + (8)) >> 2), "storing"))] = dataPtr;
           structPtr += 12;
           // Advance the output pointer to the next output (matching the pre-allocated views)
           dataPtr += this.bytesPerChannel * entry.length;
@@ -611,16 +635,19 @@ if (ENVIRONMENT_IS_AUDIO_WORKLET) {
 // ENVIRONMENT_IS_AUDIO_WORKLET
 // end include: audio_worklet.js
 // Memory management
-var /** @type {!Int8Array} */ HEAP8, /** @type {!Uint8Array} */ HEAPU8, /** @type {!Int16Array} */ HEAP16, /** @type {!Uint16Array} */ HEAPU16, /** @type {!Int32Array} */ HEAP32, /** @type {!Uint32Array} */ HEAPU32, /** @type {!Float32Array} */ HEAPF32, /** @type {!Float64Array} */ HEAPF64;
-
-// BigInt64Array type is not correctly defined in closure
-var /** not-@type {!BigInt64Array} */ HEAP64, /* BigUint64Array type is not correctly defined in closure
-/** not-@type {!BigUint64Array} */ HEAPU64;
-
 var runtimeInitialized = false;
 
+// When ALLOW_MEMORY_GROWTH is enabled, the conversion from Wasm
+// memory to ArrayBuffer requires some additional logic.
+function getMemoryBuffer() {
+  return wasmMemory.buffer;
+}
+
 function updateMemoryViews() {
-  var b = wasmMemory.buffer;
+  // If we already have a heap that is resizeable/growable buffer we don't
+  // need to do anything in updateMemoryViews.
+  if (HEAP8?.buffer?.growable) return;
+  var b = getMemoryBuffer();
   HEAP8 = new Int8Array(b);
   HEAP16 = new Int16Array(b);
   HEAPU8 = new Uint8Array(b);
@@ -636,15 +663,12 @@ function updateMemoryViews() {
 // In non-standalone/normal mode, we create the memory here.
 // include: runtime_init_memory.js
 // Create the wasm memory. (Note: this only applies if IMPORTED_MEMORY is defined)
-// check for full engine support (use string 'subarray' to avoid closure compiler confusion)
 function initMemory() {
-  if ((ENVIRONMENT_IS_WASM_WORKER)) {
+  if ((ENVIRONMENT_IS_PTHREAD || ENVIRONMENT_IS_WASM_WORKER)) {
     return;
   }
-  if (Module["wasmMemory"]) {
-    wasmMemory = Module["wasmMemory"];
-  } else {
-    var INITIAL_MEMORY = Module["INITIAL_MEMORY"] || 16777216;
+  {
+    var INITIAL_MEMORY = 16777216;
     /** @suppress {checkTypes} */ wasmMemory = new WebAssembly.Memory({
       "initial": INITIAL_MEMORY / 65536,
       // In theory we should not need to emit the maximum if we want "unlimited"
@@ -664,11 +688,10 @@ function initMemory() {
 // end include: memoryprofiler.js
 // end include: runtime_common.js
 function preRun() {
-  if (Module["preRun"]) {
-    if (typeof Module["preRun"] == "function") Module["preRun"] = [ Module["preRun"] ];
-    while (Module["preRun"].length) {
-      addOnPreRun(Module["preRun"].shift());
-    }
+  var preRun = Module["preRun"];
+  if (preRun) {
+    if (typeof preRun === "function") preRun = [ preRun ];
+    onPreRuns.push(...preRun);
   }
   // Begin ATPRERUNS hooks
   callRuntimeCallbacks(onPreRuns);
@@ -677,30 +700,30 @@ function preRun() {
 function initRuntime() {
   runtimeInitialized = true;
   if (ENVIRONMENT_IS_WASM_WORKER) return _wasmWorkerInitializeRuntime();
+  if (ENVIRONMENT_IS_PTHREAD) return;
   checkStackCookie();
   // No ATINITS hooks
   wasmExports["__wasm_call_ctors"]();
+  // No ATPOSTCTORS hooks
+  checkStackCookie();
 }
 
 function postRun() {
   checkStackCookie();
-  if ((ENVIRONMENT_IS_WASM_WORKER)) {
-    return;
-  }
-  // PThreads reuse the runtime from the main thread.
-  if (Module["postRun"]) {
-    if (typeof Module["postRun"] == "function") Module["postRun"] = [ Module["postRun"] ];
-    while (Module["postRun"].length) {
-      addOnPostRun(Module["postRun"].shift());
-    }
+  var postRun = Module["postRun"];
+  if (postRun) {
+    if (typeof postRun === "function") postRun = [ postRun ];
+    onPostRuns.push(...postRun);
   }
   // Begin ATPOSTRUNS hooks
   callRuntimeCallbacks(onPostRuns);
 }
 
-/** @param {string|number=} what */ function abort(what) {
+/**
+ * @param {string|number=} what
+ */ function abort(what) {
   Module["onAbort"]?.(what);
-  what = "Aborted(" + what + ")";
+  what = `Aborted(${what})`;
   // TODO(sbc): Should we remove printing and leave it up to whoever
   // catches the exception?
   err(what);
@@ -714,15 +737,7 @@ function postRun() {
   // a trap or not based on a hidden field within the object. So at the moment
   // we don't have a way of throwing a wasm trap from JS. TODO Make a JS API that
   // allows this in the wasm spec.
-  // Suppress closure compiler warning here. Closure compiler's builtin extern
-  // definition for WebAssembly.RuntimeError claims it takes no arguments even
-  // though it can.
-  // TODO(https://github.com/google/closure-compiler/pull/3913): Remove if/when upstream closure gets fixed.
-  /** @suppress {checkTypes} */ var e = new WebAssembly.RuntimeError(what);
-  // Throw the error whether or not MODULARIZE is set because abort is used
-  // in code paths apart from instantiation where an exception is expected
-  // to be thrown when abort is called.
-  throw e;
+  throw new WebAssembly.RuntimeError(what);
 }
 
 var wasmBinaryFile;
@@ -732,9 +747,6 @@ function findWasmBinary() {
 }
 
 function getBinarySync(file) {
-  if (file == wasmBinaryFile && wasmBinary) {
-    return new Uint8Array(wasmBinary);
-  }
   if (readBinary) {
     return readBinary(file);
   }
@@ -748,8 +760,8 @@ async function getWasmBinary(binaryFile) {
   if (!wasmBinary) {
     // Fetch the binary using readAsync
     try {
-      var response = await readAsync(binaryFile);
-      return new Uint8Array(response);
+      // Await so a rejection is caught and falls back to getBinarySync.
+      return await readAsync(binaryFile);
     } catch {}
   }
   // Otherwise, getBinarySync should be able to get it synchronously
@@ -801,21 +813,12 @@ async function createWasm() {
   // Load the wasm module and create an instance of using native support in the JS engine.
   // handle a generated wasm instance, receiving its exports and
   // performing other necessary setup
-  /** @param {WebAssembly.Module=} module*/ function receiveInstance(instance, module) {
+  function receiveInstance(instance) {
     wasmExports = instance.exports;
     wasmExports = Asyncify.instrumentWasmExports(wasmExports);
+    registerTLSInit(wasmExports["_emscripten_tls_init"]);
     assignWasmExports(wasmExports);
-    // We now have the Wasm module loaded up, keep a reference to the compiled module so we can post it to the workers.
-    wasmModule = module;
-    removeRunDependency("wasm-instantiate");
     return wasmExports;
-  }
-  addRunDependency("wasm-instantiate");
-  // Prefer streaming instantiation if available.
-  function receiveInstantiationResult(result) {
-    // 'result' is a ResultObject object which has both the module and instance.
-    // receiveInstance() will swap in the exports (to Module.asm) so they can be called
-    return receiveInstance(result["instance"], result["module"]);
   }
   var info = getWasmImports();
   // User shell pages can write their own Module.instantiateWasm = function(imports, successCallback) callback
@@ -824,27 +827,41 @@ async function createWasm() {
   // performing.
   // Also pthreads and wasm workers initialize the wasm instance through this
   // path.
-  if (Module["instantiateWasm"]) {
-    return new Promise((resolve, reject) => {
-      Module["instantiateWasm"](info, (inst, mod) => {
-        resolve(receiveInstance(inst, mod));
+  var instantiateWasm = Module["instantiateWasm"];
+  if (instantiateWasm) {
+    return new Promise(resolve => {
+      instantiateWasm(info, (inst, mod) => {
+        wasmModule = mod;
+        resolve(receiveInstance(inst));
       });
     });
   }
-  if ((ENVIRONMENT_IS_WASM_WORKER)) {
+  if ((ENVIRONMENT_IS_PTHREAD || ENVIRONMENT_IS_WASM_WORKER)) {
     // Instantiate from the module that was received via postMessage from
     // the main thread. We can just use sync instantiation in the worker.
     var instance = new WebAssembly.Instance(wasmModule, getWasmImports());
-    return receiveInstance(instance, wasmModule);
+    return receiveInstance(instance);
   }
   wasmBinaryFile ??= findWasmBinary();
   var result = await instantiateAsync(wasmBinary, wasmBinaryFile, info);
-  var exports = receiveInstantiationResult(result);
-  return exports;
+  wasmModule = result.module;
+  return receiveInstance(result.instance);
 }
 
 // end include: preamble.js
 // Begin JS library code
+const CMD_CALL_HANDLER = 9;
+
+const CMD_CHECK_MAILBOX = 4;
+
+const CMD_LOAD = 1;
+
+const CMD_LOADED = 3;
+
+const CMD_RUN = 2;
+
+const CMD_UNCAUGHT_EXN = 8;
+
 class ExitStatus {
   name="ExitStatus";
   constructor(status) {
@@ -853,7 +870,29 @@ class ExitStatus {
   }
 }
 
-var _wasmWorkerDelayedMessageQueue = [];
+/** @type {!Int16Array} */ var HEAP16;
+
+/** @type {!Int32Array} */ var HEAP32;
+
+/** not-@type {!BigInt64Array} */ var HEAP64;
+
+/** @type {!Int8Array} */ var HEAP8;
+
+/** @type {!Float32Array} */ var HEAPF32;
+
+/** @type {!Float64Array} */ var HEAPF64;
+
+/** @type {!Uint16Array} */ var HEAPU16;
+
+/** @type {!Uint32Array} */ var HEAPU32;
+
+/** not-@type {!BigUint64Array} */ var HEAPU64;
+
+/** @type {!Uint8Array} */ var HEAPU8;
+
+const CMD_CLEANUP_THREAD = 6;
+
+const CMD_SPAWN_THREAD = 5;
 
 var handleException = e => {
   // Certain exception types we do not treat as errors since they are used for
@@ -877,25 +916,82 @@ var runtimeKeepaliveCounter = 0;
 
 var keepRuntimeAlive = () => noExitRuntime || runtimeKeepaliveCounter > 0;
 
-var _proc_exit = code => {
+var stackAlloc = sz => __emscripten_stack_alloc(sz);
+
+var serializeProxiedArgs = callArgs => {
+  var bufSize = 8 * callArgs.length * 2;
+  var args = stackAlloc(bufSize);
+  var b = ((args) >> 3);
+  for (var arg of callArgs) {
+    if (typeof arg === "bigint") {
+      // The prefix is non-zero to indicate a bigint.
+      (growMemViews(), HEAP64)[SAFE_HEAP_INDEX((growMemViews(), HEAP64), b++, "storing")] = 1n;
+      (growMemViews(), HEAP64)[SAFE_HEAP_INDEX((growMemViews(), HEAP64), b++, "storing")] = arg;
+    } else {
+      // The prefix is zero to indicate a JS Number.
+      (growMemViews(), HEAP64)[SAFE_HEAP_INDEX((growMemViews(), HEAP64), b++, "storing")] = 0n;
+      (growMemViews(), HEAPF64)[SAFE_HEAP_INDEX((growMemViews(), HEAPF64), b++, "storing")] = arg;
+    }
+  }
+  return [ args, bufSize ];
+};
+
+var stackRestore = val => __emscripten_stack_restore(val);
+
+var stackSave = () => _emscripten_stack_get_current();
+
+var withStackSave = f => {
+  var stack = stackSave();
+  var ret = f();
+  stackRestore(stack);
+  return ret;
+};
+
+/** @type{function(number, (number|boolean), ...number)} */ var proxyToMainThread = (funcIndex, emAsmAddr, proxyMode, ...callArgs) => withStackSave(() => {
+  var [bufPtr, bufSize] = serializeProxiedArgs(callArgs);
+  return __emscripten_run_js_on_main_thread(funcIndex, emAsmAddr, bufSize, bufPtr, proxyMode);
+});
+
+function exitOnMainThread(returnCode) {
+  if (ENVIRONMENT_IS_PTHREAD) return proxyToMainThread(0, 0, 0, returnCode);
+  _exit(returnCode);
+}
+
+function _proc_exit(code) {
+  if (ENVIRONMENT_IS_PTHREAD) return proxyToMainThread(1, 0, 1, code);
   EXITSTATUS = code;
   if (!keepRuntimeAlive()) {
+    PThread.terminateAllThreads();
     Module["onExit"]?.(code);
     ABORT = true;
   }
   quit_(code, new ExitStatus(code));
-};
+}
 
 /** @param {boolean|number=} implicit */ var exitJS = (status, implicit) => {
   EXITSTATUS = status;
+  if (ENVIRONMENT_IS_PTHREAD) {
+    // implicit exit can never happen on a pthread
+    // When running in a pthread we propagate the exit back to the main thread
+    // where it can decide if the whole process should be shut down or not.
+    // The pthread may have decided not to exit its own runtime, for example
+    // because it runs a main loop, but that doesn't affect the main thread.
+    exitOnMainThread(status);
+    throw "unwind";
+  }
   _proc_exit(status);
 };
-
-var _exit = exitJS;
 
 var maybeExit = () => {
   if (!keepRuntimeAlive()) {
     try {
+      if (ENVIRONMENT_IS_PTHREAD) {
+        // exit the current thread, but only if there is one active.
+        // TODO(https://github.com/emscripten-core/emscripten/issues/25076):
+        // Unify this check with the runtimeExited check above
+        if (_pthread_self()) __emscripten_thread_exit(EXITSTATUS);
+        return;
+      }
       _exit(EXITSTATUS);
     } catch (e) {
       handleException(e);
@@ -903,17 +999,278 @@ var maybeExit = () => {
   }
 };
 
-var callUserCallback = func => {
+var callUserCallback = (func, ...args) => {
   if (ABORT) {
     return;
   }
   try {
-    return func();
+    return func(...args);
   } catch (e) {
     handleException(e);
   } finally {
     maybeExit();
   }
+};
+
+var waitAsyncPolyfilled = !Atomics.waitAsync;
+
+var __emscripten_thread_mailbox_await = pthread_ptr => {
+  if (!waitAsyncPolyfilled) {
+    // Wait on the pthread's initial self-pointer field because it is easy and
+    // safe to access from sending threads that need to notify the waiting
+    // thread.
+    // Note: Under wasm64 only the low 32-bit of the pthread_ptr are
+    // read/compared here, but we don't actually care about the exact values
+    // here as long as they match.
+    var wait = Atomics.waitAsync((growMemViews(), HEAP32), ((pthread_ptr) >> 2), pthread_ptr);
+    wait.value.then(checkMailbox);
+    var waitingAsync = pthread_ptr + 144;
+    Atomics.store((growMemViews(), HEAP32), ((waitingAsync) >> 2), 1);
+  }
+};
+
+var checkMailbox = () => {
+  // checkMailbox can be called after the pthread has shut down. See
+  // Pthread.terminateRuntime().
+  // In this case we return silently without re-registering using waitAsync.
+  // Perhaps there is a more universal way we can detect runtime has exited.
+  // TODO(https://github.com/emscripten-core/emscripten/issues/25076)
+  var pthread_ptr = _pthread_self();
+  if (!pthread_ptr) return;
+  callUserCallback(() => {
+    // If we are using Atomics.waitAsync as our notification mechanism, wait
+    // for a notification before processing the mailbox to avoid missing any
+    // work that could otherwise arrive after we've finished processing the
+    // mailbox and before we're ready for the next notification.
+    __emscripten_thread_mailbox_await(pthread_ptr);
+    __emscripten_check_mailbox();
+  });
+};
+
+var cleanupThread = pthread_ptr => {
+  var worker = PThread.pthreads[pthread_ptr];
+  PThread.returnWorkerToPool(worker);
+};
+
+const EAGAIN = 6;
+
+var spawnThread = threadParams => {
+  var worker = PThread.getNewWorker();
+  if (!worker) {
+    // No available workers in the PThread pool.
+    return EAGAIN;
+  }
+  // Add to pthreads map
+  PThread.pthreads[threadParams.pthread_ptr] = worker;
+  worker.pthread_ptr = threadParams.pthread_ptr;
+  var msg = {
+    cmd: CMD_RUN,
+    start_routine: threadParams.startRoutine,
+    arg: threadParams.arg,
+    pthread_ptr: threadParams.pthread_ptr
+  };
+  // Ask the worker to start executing its pthread entry point function.
+  worker.postMessage(msg, threadParams.transferList);
+  return 0;
+};
+
+var terminateWorker = worker => {
+  worker.terminate();
+  // terminate() can be asynchronous, so in theory the worker can continue
+  // to run for some amount of time after termination.  However from our POV
+  // the worker is now dead and we don't want to hear from it again, so we stub
+  // out its message handler here.  This avoids having to check in each of
+  // the onmessage handlers if the message was coming from a valid worker.
+  worker.onmessage = e => {};
+};
+
+var wasmMemory;
+
+var PThread = {
+  unusedWorkers: [],
+  tlsInitFunctions: [],
+  pthreads: {},
+  init() {
+    if ((!(ENVIRONMENT_IS_PTHREAD || ENVIRONMENT_IS_WASM_WORKER))) {
+      PThread.initMainThread();
+    }
+  },
+  initMainThread() {},
+  terminateAllThreads: () => {
+    // Attempt to kill all workers.  Sadly (at least on the web) there is no
+    // way to terminate a worker synchronously, or to be notified when a
+    // worker is actually terminated.  This means there is some risk that
+    // pthreads will continue to be executing after `worker.terminate` has
+    // returned.  For this reason, we don't call `returnWorkerToPool` here or
+    // free the underlying pthread data structures.
+    for (var worker of Object.values(PThread.pthreads)) {
+      terminateWorker(worker);
+    }
+    for (var worker of PThread.unusedWorkers) {
+      terminateWorker(worker);
+    }
+    PThread.unusedWorkers = [];
+    PThread.pthreads = {};
+  },
+  clearMailboxAwait: pthread_ptr => {
+    if (!waitAsyncPolyfilled) {
+      Atomics.notify((growMemViews(), HEAP32), ((pthread_ptr) >> 2));
+    }
+  },
+  terminateRuntime: () => {
+    PThread.terminateAllThreads();
+    var pthread_ptr = _pthread_self();
+    ___set_thread_state(0, 0, 0, 1);
+    PThread.clearMailboxAwait(pthread_ptr);
+  },
+  returnWorkerToPool: worker => {
+    // We don't want to run main thread queued calls here, since we are doing
+    // some operations that leave the worker queue in an invalid state until
+    // we are completely done (it would be bad if free() ends up calling a
+    // queued pthread_create which looks at the global data structures we are
+    // modifying). To achieve that, defer the free() until the very end, when
+    // we are all done.
+    var pthread_ptr = worker.pthread_ptr;
+    delete PThread.pthreads[pthread_ptr];
+    // Note: worker is intentionally not terminated so the pool can
+    // dynamically grow.
+    PThread.unusedWorkers.push(worker);
+    // Not a running Worker anymore
+    // Detach the worker from the pthread object, and return it to the
+    // worker pool as an unused worker.
+    worker.pthread_ptr = 0;
+    // Clear any pending waitAsync waiter armed on this thread's struct
+    // BEFORE freeing the memory so that memory recycled by malloc in another
+    // thread will not have a window where a stale async waiter is still active.
+    PThread.clearMailboxAwait(pthread_ptr);
+    // Finally, free the underlying (and now-unused) pthread structure in
+    // linear memory.
+    __emscripten_thread_free_data(pthread_ptr);
+  },
+  threadInitTLS() {
+    // Call thread init functions (these are the _emscripten_tls_init for each
+    // module loaded.
+    PThread.tlsInitFunctions.forEach(f => f());
+  },
+  loadWasmModuleToWorker: worker => new Promise(onFinishedLoading => {
+    worker.onmessage = ({data: d}) => {
+      var cmd = d.cmd;
+      // If this message is intended to a recipient that is not the main
+      // thread, forward it to the target thread. This is currently only
+      // used by `CMD_CHECK_MAILBOX`.
+      if (d.targetThread && d.targetThread != _pthread_self()) {
+        var targetWorker = PThread.pthreads[d.targetThread];
+        targetWorker?.postMessage(d);
+        return;
+      }
+      if (d === "setimmediate" || d === "_si") {
+        // Worker wants to postMessage() to itself to implement setImmediate()
+        // emulation.
+        worker.postMessage(d);
+        return;
+      }
+      switch (cmd) {
+       case CMD_CHECK_MAILBOX:
+        checkMailbox();
+        break;
+
+       case CMD_SPAWN_THREAD:
+        spawnThread(d);
+        break;
+
+       case CMD_CLEANUP_THREAD:
+        // cleanupThread needs to be run via callUserCallback since it calls
+        // back into user code to free thread data. Without this it's possible
+        // the unwind or ExitStatus exception could escape here.
+        callUserCallback(() => cleanupThread(d.thread));
+        break;
+
+       case CMD_LOADED:
+        if (ENVIRONMENT_IS_NODE && !worker.strongref) {
+          // Once worker is loaded & idle, mark it as weakly referenced,
+          // so that mere existence of a Worker in the pool does not prevent
+          // Node.js from exiting the app.
+          worker.unref();
+        }
+        onFinishedLoading(worker);
+        break;
+
+       case CMD_UNCAUGHT_EXN:
+        // Message handler for Node.js specific out-of-order behavior:
+        // https://github.com/nodejs/node/issues/59617
+        // A pthread sent an uncaught exception event. Re-raise it on the main thread.
+        worker.onerror(d.error);
+        break;
+
+       case CMD_CALL_HANDLER:
+        Module[d.handler](...d.args);
+        break;
+
+       default:
+        // The received message looks like something that should be handled by this message
+        // handler, (since there is a e.data.cmd field present), but is not one of the
+        // recognized commands:
+        if (cmd) err(`worker sent an unknown command ${cmd}`);
+      }
+    };
+    worker.onerror = e => {
+      var message = "worker sent an error!";
+      err(`${message} ${e.filename}:${e.lineno}: ${e.message}`);
+      throw e;
+    };
+    if (ENVIRONMENT_IS_NODE) {
+      worker.on("message", data => worker.onmessage({
+        data
+      }));
+      worker.on("error", e => worker.onerror(e));
+    }
+    // When running on a pthread, none of the incoming parameters on the module
+    // object are present. Proxy known handlers back to the main thread if specified.
+    var handlers = [];
+    var knownHandlers = [ "onExit", "onAbort", "print", "printErr" ];
+    for (var handler of knownHandlers) {
+      if (Module.propertyIsEnumerable(handler)) {
+        handlers.push(handler);
+      }
+    }
+    // Ask the new worker to load up the Emscripten-compiled page. This is a heavy operation.
+    worker.postMessage({
+      cmd: CMD_LOAD,
+      handlers,
+      wasmMemory,
+      wasmModule
+    });
+  }),
+  allocateUnusedWorker() {
+    var worker;
+    var pthreadMainJs = _scriptName;
+    worker = new Worker(pthreadMainJs, {
+      // This is the way that we signal to the node worker that it is hosting
+      // a pthread.
+      "workerData": "em-pthread",
+      // This is the way that we signal to the Web Worker that it is hosting
+      // a pthread.
+      "name": "em-pthread"
+    });
+    PThread.unusedWorkers.push(worker);
+    return worker;
+  },
+  getNewWorker() {
+    if (PThread.unusedWorkers.length == 0) {
+      // PTHREAD_POOL_SIZE_STRICT should show a warning and, if set to level `2`, return from the function.
+      var newWorker = PThread.allocateUnusedWorker();
+      PThread.loadWasmModuleToWorker(newWorker);
+    }
+    return PThread.unusedWorkers.pop();
+  }
+};
+
+const STACK_ALIGN = 16;
+
+var _wasmWorkerDelayedMessageQueue = [];
+
+var _wasmWorkerAppendToQueue = e => {
+  _wasmWorkerDelayedMessageQueue.push(e);
 };
 
 var wasmTableMirror = [];
@@ -926,23 +1283,23 @@ var getWasmTableEntry = funcPtr => {
   return func;
 };
 
-var _wasmWorkerRunPostMessage = e => {
+var _wasmWorkerRunPostMessage = ({data}) => {
   // '_wsc' is short for 'wasm call', trying to use an identifier name that
   // will never conflict with user code
-  let data = e.data;
   let wasmCall = data["_wsc"];
   wasmCall && callUserCallback(() => getWasmTableEntry(wasmCall)(...data["x"]));
 };
 
-var _wasmWorkerAppendToQueue = e => {
-  _wasmWorkerDelayedMessageQueue.push(e);
-};
+var alignMemory = (size, alignment) => Math.ceil(size / alignment) * alignment;
 
 var _wasmWorkerInitializeRuntime = () => {
   // Wasm workers basically never exit their runtime
   noExitRuntime = 1;
   // Run the C side Worker initialization for stack and TLS.
-  __emscripten_wasm_worker_initialize(wwParams.stackLowestAddress, wwParams.stackSize);
+  __emscripten_wasm_worker_initialize(wwParams.wwID, wwParams.stackLowestAddress, wwParams.stackSize);
+  // Record the pthread configuration, and whether this Wasm Worker supports synchronous blocking in emscripten_futex_wait().
+  // (regular Wasm Workers do, AudioWorklets don't)
+  ___set_thread_state(wwParams.pthreadPtr ?? 0, /*is_main_thread=*/ 0, /*is_runtime_thread=*/ 0, /*supports_wait=*/ !ENVIRONMENT_IS_AUDIO_WORKLET);
   // Write the stack cookie last, after we have set up the proper bounds and
   // current position of the stack.
   writeStackCookie();
@@ -976,27 +1333,6 @@ var onPreRuns = [];
 
 var addOnPreRun = cb => onPreRuns.push(cb);
 
-var runDependencies = 0;
-
-var dependenciesFulfilled = null;
-
-var removeRunDependency = id => {
-  runDependencies--;
-  Module["monitorRunDependencies"]?.(runDependencies);
-  if (runDependencies == 0) {
-    if (dependenciesFulfilled) {
-      var callback = dependenciesFulfilled;
-      dependenciesFulfilled = null;
-      callback();
-    }
-  }
-};
-
-var addRunDependency = id => {
-  runDependencies++;
-  Module["monitorRunDependencies"]?.(runDependencies);
-};
-
 var dynCalls = {};
 
 var dynCallLegacy = (sig, ptr, args) => {
@@ -1013,6 +1349,20 @@ var dynCall = (sig, ptr, args = [], promising = false) => {
   return convert(rtn);
 };
 
+function establishStackSpace(pthread_ptr) {
+  var stackHigh = (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((pthread_ptr) + (48)) >> 2), "loading"))];
+  var stackSize = (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((pthread_ptr) + (52)) >> 2), "loading"))];
+  var stackLow = stackHigh - stackSize;
+  // Set stack limits used by `emscripten/stack.h` function.  These limits are
+  // cached in wasm-side globals to make checks as fast as possible.
+  _emscripten_stack_set_limits(stackHigh, stackLow);
+  // Call inside wasm module to set up the stack frame for this pthread in wasm module scope
+  stackRestore(stackHigh);
+  // Write the stack cookie last, after we have set up the proper bounds and
+  // current position of the stack.
+  writeStackCookie();
+}
+
 /**
    * @param {number} ptr
    * @param {string} type
@@ -1026,35 +1376,73 @@ var dynCall = (sig, ptr, args = [], promising = false) => {
     return (growMemViews(), HEAP8)[SAFE_HEAP_INDEX((growMemViews(), HEAP8), ptr, "loading")];
 
    case "i16":
-    return (growMemViews(), HEAP16)[SAFE_HEAP_INDEX((growMemViews(), HEAP16), ((ptr) >> 1), "loading")];
+    return (growMemViews(), HEAP16)[(SAFE_HEAP_INDEX((growMemViews(), HEAP16), ((ptr) >> 1), "loading"))];
 
    case "i32":
-    return (growMemViews(), HEAP32)[SAFE_HEAP_INDEX((growMemViews(), HEAP32), ((ptr) >> 2), "loading")];
+    return (growMemViews(), HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), HEAP32), ((ptr) >> 2), "loading"))];
 
    case "i64":
-    return (growMemViews(), HEAP64)[SAFE_HEAP_INDEX((growMemViews(), HEAP64), ((ptr) >> 3), "loading")];
+    return (growMemViews(), HEAP64)[(SAFE_HEAP_INDEX((growMemViews(), HEAP64), ((ptr) >> 3), "loading"))];
 
    case "float":
-    return (growMemViews(), HEAPF32)[SAFE_HEAP_INDEX((growMemViews(), HEAPF32), ((ptr) >> 2), "loading")];
+    return (growMemViews(), HEAPF32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPF32), ((ptr) >> 2), "loading"))];
 
    case "double":
-    return (growMemViews(), HEAPF64)[SAFE_HEAP_INDEX((growMemViews(), HEAPF64), ((ptr) >> 3), "loading")];
+    return (growMemViews(), HEAPF64)[(SAFE_HEAP_INDEX((growMemViews(), HEAPF64), ((ptr) >> 3), "loading"))];
 
    case "*":
-    return (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((ptr) >> 2), "loading")];
+    return (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((ptr) >> 2), "loading"))];
 
    default:
     abort(`invalid type for getValue: ${type}`);
   }
 }
 
+var invokeEntryPoint = (ptr, arg) => {
+  // An old thread on this worker may have been canceled without returning the
+  // `runtimeKeepaliveCounter` to zero. Reset it now so the new thread won't
+  // be affected.
+  runtimeKeepaliveCounter = 0;
+  // Same for noExitRuntime.  The default for pthreads should always be false
+  // otherwise pthreads would never complete and attempts to pthread_join to
+  // them would block forever.
+  // pthreads can still choose to set `noExitRuntime` explicitly, or
+  // call emscripten_unwind_to_js_event_loop to extend their lifetime beyond
+  // their main function.  See comment in src/runtime_pthread.js for more.
+  noExitRuntime = 0;
+  // pthread entry points are always of signature 'void *ThreadMain(void *arg)'
+  // Native codebases sometimes spawn threads with other thread entry point
+  // signatures, such as void ThreadMain(void *arg), void *ThreadMain(), or
+  // void ThreadMain().  That is not acceptable per C/C++ specification, but
+  // x86 compiler ABI extensions enable that to work. If you find the
+  // following line to crash, either change the signature to "proper" void
+  // *ThreadMain(void *arg) form, or try linking with the Emscripten linker
+  // flag -sEMULATE_FUNCTION_POINTER_CASTS to add in emulation for this x86
+  // ABI extension.
+  var result = ((a1 => dynCall_ii(ptr, a1)))(arg);
+  checkStackCookie();
+  function finish(result) {
+    // In MINIMAL_RUNTIME the noExitRuntime concept does not apply to
+    // pthreads. To exit a pthread with live runtime, use the function
+    // emscripten_unwind_to_js_event_loop() in the pthread body.
+    if (keepRuntimeAlive()) {
+      EXITSTATUS = result;
+      return;
+    }
+    __emscripten_thread_exit(result);
+  }
+  finish(result);
+};
+
 var noExitRuntime = true;
 
-var ptrToString = ptr => {
+function ptrToString(ptr) {
   // Convert to 32-bit unsigned value
   ptr >>>= 0;
   return "0x" + ptr.toString(16).padStart(8, "0");
-};
+}
+
+var registerTLSInit = tlsInitFunc => PThread.tlsInitFunctions.push(tlsInitFunc);
 
 /**
    * @param {number} ptr
@@ -1072,27 +1460,27 @@ var ptrToString = ptr => {
     break;
 
    case "i16":
-    (growMemViews(), HEAP16)[SAFE_HEAP_INDEX((growMemViews(), HEAP16), ((ptr) >> 1), "storing")] = value;
+    (growMemViews(), HEAP16)[(SAFE_HEAP_INDEX((growMemViews(), HEAP16), ((ptr) >> 1), "storing"))] = value;
     break;
 
    case "i32":
-    (growMemViews(), HEAP32)[SAFE_HEAP_INDEX((growMemViews(), HEAP32), ((ptr) >> 2), "storing")] = value;
+    (growMemViews(), HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), HEAP32), ((ptr) >> 2), "storing"))] = value;
     break;
 
    case "i64":
-    (growMemViews(), HEAP64)[SAFE_HEAP_INDEX((growMemViews(), HEAP64), ((ptr) >> 3), "storing")] = BigInt(value);
+    (growMemViews(), HEAP64)[(SAFE_HEAP_INDEX((growMemViews(), HEAP64), ((ptr) >> 3), "storing"))] = BigInt(value);
     break;
 
    case "float":
-    (growMemViews(), HEAPF32)[SAFE_HEAP_INDEX((growMemViews(), HEAPF32), ((ptr) >> 2), "storing")] = value;
+    (growMemViews(), HEAPF32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPF32), ((ptr) >> 2), "storing"))] = value;
     break;
 
    case "double":
-    (growMemViews(), HEAPF64)[SAFE_HEAP_INDEX((growMemViews(), HEAPF64), ((ptr) >> 3), "storing")] = value;
+    (growMemViews(), HEAPF64)[(SAFE_HEAP_INDEX((growMemViews(), HEAPF64), ((ptr) >> 3), "storing"))] = value;
     break;
 
    case "*":
-    (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((ptr) >> 2), "storing")] = value;
+    (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((ptr) >> 2), "storing"))] = value;
     break;
 
    default:
@@ -1100,15 +1488,15 @@ var ptrToString = ptr => {
   }
 }
 
-var stackRestore = val => __emscripten_stack_restore(val);
-
-var stackSave = () => _emscripten_stack_get_current();
-
-var wasmMemory;
-
 var UTF8Decoder = globalThis.TextDecoder && new TextDecoder;
 
-var findStringEnd = (heapOrArray, idx, maxBytesToRead, ignoreNul) => {
+/**
+   * heapOrArray is either a regular array, or a JavaScript typed array view.
+   * @param {number} idx
+   * @param {number=} maxBytesToRead
+   * @param {boolean=} ignoreNul
+   * @return {number}
+   */ var findStringEnd = (heapOrArray, idx, maxBytesToRead, ignoreNul) => {
   var maxIdx = idx + maxBytesToRead;
   if (ignoreNul) return maxIdx;
   // TextDecoder needs to know the byte length in advance, it doesn't stop on
@@ -1166,6 +1554,8 @@ var findStringEnd = (heapOrArray, idx, maxBytesToRead, ignoreNul) => {
   return str;
 };
 
+var UTF8ToString_cache = {};
+
 /**
    * Given a pointer 'ptr' to a null-terminated UTF8-encoded string in the
    * emscripten HEAP, returns a copy of that string as a Javascript String object.
@@ -1178,10 +1568,68 @@ var findStringEnd = (heapOrArray, idx, maxBytesToRead, ignoreNul) => {
    *   string will cut short at that byte index.
    * @param {boolean=} ignoreNul - If true, the function will not stop on a NUL character.
    * @return {string}
-   */ var UTF8ToString = (ptr, maxBytesToRead, ignoreNul) => ptr ? UTF8ArrayToString((growMemViews(), 
-HEAPU8), ptr, maxBytesToRead, ignoreNul) : "";
+   */ var UTF8ToString = (ptr, maxBytesToRead, ignoreNul) => {
+  // Only cache full string reads (when maxBytesToRead is omitted).
+  // We use `== null` here since its shorter than `=== undefined`
+  var useCache = maxBytesToRead == null && ptr >= 1024 && ptr < 42160;
+  if (useCache) {
+    var rtn = UTF8ToString_cache[ptr];
+    if (rtn != null) {
+      return rtn;
+    }
+  }
+  var rtn = ptr ? UTF8ArrayToString((growMemViews(), HEAPU8), ptr, maxBytesToRead, ignoreNul) : "";
+  if (useCache) {
+    UTF8ToString_cache[ptr] = rtn;
+  }
+  return rtn;
+};
 
 var ___assert_fail = (condition, filename, line, func) => abort(`Assertion failed: ${UTF8ToString(condition)}, at: ` + [ filename ? UTF8ToString(filename) : "unknown filename", line, func ? UTF8ToString(func) : "unknown function" ]);
+
+function pthreadCreateProxied(pthread_ptr, attr, startRoutine, arg) {
+  if (ENVIRONMENT_IS_PTHREAD) return proxyToMainThread(2, 0, 1, pthread_ptr, attr, startRoutine, arg);
+  return ___pthread_create_js(pthread_ptr, attr, startRoutine, arg);
+}
+
+var _emscripten_has_threading_support = () => !!globalThis.SharedArrayBuffer;
+
+var ___pthread_create_js = (pthread_ptr, attr, startRoutine, arg) => {
+  if (!_emscripten_has_threading_support()) {
+    return EAGAIN;
+  }
+  // List of JS objects that will transfer ownership to the Worker hosting the thread
+  var transferList = [];
+  var error = 0;
+  // Synchronously proxy the thread creation to main thread if possible. If we
+  // need to transfer ownership of objects, then proxy asynchronously via
+  // postMessage.
+  if (ENVIRONMENT_IS_PTHREAD && (!transferList.length || error)) {
+    return pthreadCreateProxied(pthread_ptr, attr, startRoutine, arg);
+  }
+  // If on the main thread, and accessing Canvas/OffscreenCanvas failed, abort
+  // with the detected error.
+  if (error) return error;
+  var threadParams = {
+    startRoutine,
+    pthread_ptr,
+    arg,
+    transferList
+  };
+  if (ENVIRONMENT_IS_PTHREAD) {
+    // The prepopulated pool of web workers that can host pthreads is stored
+    // in the main JS thread. Therefore if a pthread is attempting to spawn a
+    // new thread, the thread creation must be deferred to the main JS thread.
+    threadParams.cmd = CMD_SPAWN_THREAD;
+    postMessage(threadParams, transferList);
+    // When we defer thread creation this way, we have no way to detect thread
+    // creation synchronously today, so we have to assume success and return 0.
+    return 0;
+  }
+  // We are the main thread, so we have the pthread warmup pool in this
+  // thread and can fire off JS thread creation directly ourselves.
+  return spawnThread(threadParams);
+};
 
 var SYSCALLS = {
   varargs: undefined,
@@ -1192,17 +1640,240 @@ var SYSCALLS = {
 };
 
 function ___syscall_fcntl64(fd, cmd, varargs) {
+  if (ENVIRONMENT_IS_PTHREAD) return proxyToMainThread(3, 0, 1, fd, cmd, varargs);
   SYSCALLS.varargs = varargs;
   return 0;
 }
 
 function ___syscall_ioctl(fd, op, varargs) {
+  if (ENVIRONMENT_IS_PTHREAD) return proxyToMainThread(4, 0, 1, fd, op, varargs);
   SYSCALLS.varargs = varargs;
   return 0;
 }
 
 function ___syscall_openat(dirfd, path, flags, varargs) {
+  if (ENVIRONMENT_IS_PTHREAD) return proxyToMainThread(5, 0, 1, dirfd, path, flags, varargs);
   SYSCALLS.varargs = varargs;
+}
+
+const EM_FALSE = 0;
+
+const EM_TRUE = 1;
+
+var _emAudioDispatchProcessorCallback = ({data}) => {
+  // '_wsc' is short for 'wasm call', trying to use an identifier name that
+  // will never conflict with user code. This is used to call both the 3-param
+  // call (handle, true, userData) and the variable argument post functions.
+  var wasmCall = data["_wsc"];
+  wasmCall && getWasmTableEntry(wasmCall)(...data.args);
+};
+
+var emAudio = {};
+
+var __emscripten_create_audio_worklet = (wwID, contextHandle, stackLowestAddress, stackSize, pthreadPtr, callback, userData) => {
+  var audioContext = emAudio[contextHandle];
+  var audioWorklet = audioContext.audioWorklet;
+  var audioWorkletCreationFailed = () => {
+    (((a1, a2, a3) => dynCall_viii(callback, a1, a2, a3)))(contextHandle, EM_FALSE, userData);
+  };
+  // Does browser not support AudioWorklets?
+  if (!audioWorklet) {
+    return audioWorkletCreationFailed();
+  }
+  audioWorklet.addModule(locateFile("minisound_web.js")).then(() => {
+    // If this browser does not support the up-to-date AudioWorklet standard
+    // that has a MessagePort over to the AudioWorklet, then polyfill that by
+    // instantiating a dummy AudioWorkletNode to get a MessagePort over.
+    // Firefox added support in https://hg-edge.mozilla.org/integration/autoland/rev/ab38a1796126f2b3fc06475ffc5a625059af59c1
+    // Chrome ticket: https://crbug.com/446920095
+    // Safari ticket: https://webkit.org/b/299386
+    if (!audioWorklet.port) {
+      audioWorklet.port = {
+        postMessage: msg => {
+          if (msg["_boot"]) {
+            audioWorklet.bootstrapMessage = new AudioWorkletNode(audioContext, "em-bootstrap", {
+              processorOptions: msg
+            });
+            audioWorklet.bootstrapMessage.port.onmessage = msg => {
+              audioWorklet.port.onmessage(msg);
+            };
+          } else {
+            audioWorklet.bootstrapMessage.port.postMessage(msg);
+          }
+        }
+      };
+    }
+    audioWorklet.port.postMessage({
+      // This is the bootstrap message to the Audio Worklet.
+      "_boot": 1,
+      // Assign the loaded AudioWorkletGlobalScope a Wasm Worker ID so that
+      // it can utilized its own TLS slots, and it is recognized to not be
+      // the main browser thread.
+      wwID,
+      wasm: wasmModule,
+      wasmMemory,
+      stackLowestAddress,
+      // sb = stack base
+      stackSize,
+      // sz = stack size
+      pthreadPtr
+    });
+    audioWorklet.port.onmessage = _emAudioDispatchProcessorCallback;
+    (((a1, a2, a3) => dynCall_viii(callback, a1, a2, a3)))(contextHandle, EM_TRUE, userData);
+  }).catch(audioWorkletCreationFailed);
+};
+
+var __emscripten_init_main_thread_js = tb => {
+  var can_block = !ENVIRONMENT_IS_WEB;
+  // Feature detect whether the main thread can block.
+  try {
+    Atomics.wait((growMemViews(), HEAP32), 0, 0, 0);
+    can_block = true;
+  } catch (e) {}
+  // Pass the thread address to the native code where they are stored in wasm
+  // globals which act as a form of TLS. Global constructors trying
+  // to access this value will read the wrong value, but that is UB anyway.
+  __emscripten_thread_init(tb, /*is_main=*/ !ENVIRONMENT_IS_WORKER, /*is_runtime=*/ 1, can_block, /*default_stacksize=*/ 1048576, /*start_profiling=*/ false);
+  PThread.threadInitTLS();
+};
+
+var __emscripten_notify_mailbox_postmessage = (targetThread, currThreadId) => {
+  if (targetThread == currThreadId) {
+    setTimeout(checkMailbox);
+  } else if (ENVIRONMENT_IS_PTHREAD) {
+    postMessage({
+      targetThread,
+      cmd: CMD_CHECK_MAILBOX
+    });
+  } else {
+    var worker = PThread.pthreads[targetThread];
+    if (!worker) {
+      return;
+    }
+    worker.postMessage({
+      cmd: CMD_CHECK_MAILBOX
+    });
+  }
+};
+
+var proxiedJSCallArgs = [];
+
+var __emscripten_receive_on_main_thread_js = (funcIndex, emAsmAddr, callingThread, bufSize, args, ctx, ctxArgs) => {
+  // Sometimes we need to backproxy events to the calling thread (e.g.
+  // HTML5 DOM events handlers such as
+  // emscripten_set_mousemove_callback()), so keep track in a globally
+  // accessible variable about the thread that initiated the proxying.
+  proxiedJSCallArgs.length = 0;
+  var b = ((args) >> 3);
+  var end = ((args + bufSize) >> 3);
+  while (b < end) {
+    var arg;
+    if ((growMemViews(), HEAP64)[SAFE_HEAP_INDEX((growMemViews(), HEAP64), b++, "loading")]) {
+      // It's a BigInt.
+      arg = (growMemViews(), HEAP64)[SAFE_HEAP_INDEX((growMemViews(), HEAP64), b++, "loading")];
+    } else {
+      // It's a Number.
+      arg = (growMemViews(), HEAPF64)[SAFE_HEAP_INDEX((growMemViews(), HEAPF64), b++, "loading")];
+    }
+    proxiedJSCallArgs.push(arg);
+  }
+  // Proxied JS library funcs use funcIndex and EM_ASM functions use emAsmAddr
+  var func = emAsmAddr ? ASM_CONSTS[emAsmAddr] : proxiedFunctionTable[funcIndex];
+  PThread.currentProxiedOperationCallerThread = callingThread;
+  var rtn = func(...proxiedJSCallArgs);
+  PThread.currentProxiedOperationCallerThread = 0;
+  var coerceRtn = rtn => rtn;
+  if (ctx) {
+    // A PROXY_SYNC_ASYNC / PROXY_PROMISE function may complete synchronously
+    // with a plain value, so we cannot just do `rtn.then(..)` here.
+    Promise.resolve(rtn).then(resolvedRtn => __emscripten_run_js_on_main_thread_done(ctx, ctxArgs, coerceRtn(resolvedRtn), true), () => __emscripten_run_js_on_main_thread_done(ctx, ctxArgs, 0, false));
+    return;
+  }
+  rtn = coerceRtn(rtn);
+  return rtn;
+};
+
+var __emscripten_thread_cleanup = thread => {
+  // Called when a thread needs to be cleaned up so it can be reused.
+  // A thread is considered reusable when it either returns from its
+  // entry point, calls pthread_exit, or acts upon a cancellation.
+  // Detached threads are responsible for calling this themselves,
+  // otherwise pthread_join is responsible for calling this.
+  if (!ENVIRONMENT_IS_PTHREAD) cleanupThread(thread); else postMessage({
+    cmd: CMD_CLEANUP_THREAD,
+    thread
+  });
+};
+
+var __emscripten_thread_set_strongref = thread => {
+  // Called when a thread needs to be strongly referenced.
+  // Currently only used for:
+  // - keeping the "main" thread alive in PROXY_TO_PTHREAD mode;
+  // - crashed threads that need to propagate the uncaught exception
+  //   back to the main thread.
+  if (ENVIRONMENT_IS_NODE) {
+    var worker = PThread.pthreads[thread];
+    worker.ref();
+    // Also, record that we called strongref, in case this function is called
+    // bafore the 'loaded' callback from the thread (where we would normally
+    // `unref` it.
+    worker.strongref = 1;
+  }
+};
+
+const EINVAL = 28;
+
+const ENOSYS = 52;
+
+const __WASI_CLOCKID_REALTIME = 0;
+
+const INT53_MAX = 9007199254740992;
+
+const INT53_MIN = -9007199254740992;
+
+var bigintToI53Checked = num => (num < INT53_MIN || num > INT53_MAX) ? NaN : Number(num);
+
+const __WASI_CLOCKID_THREAD_CPUTIME_ID = 3;
+
+var checkWasiClock = clock_id => clock_id >= __WASI_CLOCKID_REALTIME && clock_id <= __WASI_CLOCKID_THREAD_CPUTIME_ID;
+
+const nowIsMonotonic = !!globalThis.performance?.now;
+
+var _emscripten_date_now = () => Date.now();
+
+var _emscripten_get_now;
+
+// AudioWorkletGlobalScope on old browsers might not have performance.now()
+// (https://github.com/WebAudio/web-audio-api/issues/2527), so if building
+// with Audio Worklets enabled, do a dynamic check for its presence.
+if (globalThis.performance?.now) {
+  // AudioWorkletGlobalScope does not have performance.timeOrigin
+  // (https://github.com/WebAudio/web-audio-api/issues/2715), so just use
+  // zero if not present, to avoid NaNs.
+  const timeOrigin = performance.timeOrigin ?? 0;
+  _emscripten_get_now = () => timeOrigin + performance.now();
+} else {
+  _emscripten_get_now = Date.now;
+}
+
+function _clock_time_get(clk_id, ignored_precision, ptime) {
+  ignored_precision = bigintToI53Checked(ignored_precision);
+  if (!checkWasiClock(clk_id)) {
+    return EINVAL;
+  }
+  var now;
+  // all wasi clocks but realtime are monotonic
+  if (clk_id === __WASI_CLOCKID_REALTIME) {
+    now = _emscripten_date_now();
+  } else if (nowIsMonotonic) {
+    now = _emscripten_get_now();
+  } else {
+    return ENOSYS;
+  }
+  // "now" is in ms, and wasi times are in ns.
+  var nsec = Math.round(now * 1e6);
+  (growMemViews(), HEAP64)[(SAFE_HEAP_INDEX((growMemViews(), HEAP64), ((ptime) >> 3), "storing"))] = BigInt(nsec);
+  return 0;
 }
 
 var readEmAsmArgsArray = [];
@@ -1219,10 +1890,10 @@ var readEmAsmArgs = (sigPtr, buf) => {
     wide &= (ch != 112);
     buf += wide && (buf % 8) ? 4 : 0;
     readEmAsmArgsArray.push(// Special case for pointers under wasm64 or CAN_ADDRESS_2GB mode.
-    ch == 112 ? (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((buf) >> 2), "loading")] : ch == 106 ? (growMemViews(), 
-    HEAP64)[SAFE_HEAP_INDEX((growMemViews(), HEAP64), ((buf) >> 3), "loading")] : ch == 105 ? (growMemViews(), 
-    HEAP32)[SAFE_HEAP_INDEX((growMemViews(), HEAP32), ((buf) >> 2), "loading")] : (growMemViews(), 
-    HEAPF64)[SAFE_HEAP_INDEX((growMemViews(), HEAPF64), ((buf) >> 3), "loading")]);
+    ch == 112 ? (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((buf) >> 2), "loading"))] : ch == 106 ? (growMemViews(), 
+    HEAP64)[(SAFE_HEAP_INDEX((growMemViews(), HEAP64), ((buf) >> 3), "loading"))] : ch == 105 ? (growMemViews(), 
+    HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), HEAP32), ((buf) >> 2), "loading"))] : (growMemViews(), 
+    HEAPF64)[(SAFE_HEAP_INDEX((growMemViews(), HEAPF64), ((buf) >> 3), "loading"))]);
     buf += wide ? 8 : 4;
   }
   return readEmAsmArgsArray;
@@ -1239,7 +1910,9 @@ var emscriptenGetContextQuantumSize = contextHandle => emAudio[contextHandle]["r
 
 var _emscripten_audio_context_quantum_size = contextHandle => emscriptenGetContextQuantumSize(contextHandle);
 
-var emAudio = {};
+var _emscripten_check_blocking_allowed = () => {};
+
+var emscriptenGetAudioObject = objectHandle => emAudio[objectHandle];
 
 var emAudioCounter = 0;
 
@@ -1248,24 +1921,21 @@ var emscriptenRegisterAudioObject = object => {
   return emAudioCounter;
 };
 
-var emscriptenGetAudioObject = objectHandle => emAudio[objectHandle];
-
 var _emscripten_create_audio_context = options => {
   // Safari added unprefixed AudioContext support in Safari 14.5 on iOS: https://caniuse.com/audio-api
-  var ctx = window.AudioContext || window.webkitAudioContext;
   // Converts AUDIO_CONTEXT_RENDER_SIZE_* into AudioContextRenderSizeCategory
   // enums, otherwise returns a positive int value.
   function readRenderSizeHint(val) {
     return (val < 0) ? "hardware" : (val || "default");
   }
   var opts = options ? {
-    latencyHint: UTF8ToString((growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), 
-    HEAPU32), ((options) >> 2), "loading")]) || undefined,
-    sampleRate: (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((options) + (4)) >> 2), "loading")] || undefined,
-    renderSizeHint: readRenderSizeHint((growMemViews(), HEAP32)[SAFE_HEAP_INDEX((growMemViews(), 
-    HEAP32), (((options) + (8)) >> 2), "loading")])
+    latencyHint: UTF8ToString((growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), 
+    HEAPU32), ((options) >> 2), "loading"))]) || undefined,
+    sampleRate: (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((options) + (4)) >> 2), "loading"))] || undefined,
+    renderSizeHint: readRenderSizeHint((growMemViews(), HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), 
+    HEAP32), (((options) + (8)) >> 2), "loading"))])
   } : undefined;
-  return ctx && emscriptenRegisterAudioObject(new ctx(opts));
+  return emscriptenRegisterAudioObject(new AudioContext(opts));
 };
 
 var _emscripten_create_wasm_audio_worklet_node = (contextHandle, name, options, callback, userData) => {
@@ -1277,18 +1947,18 @@ var _emscripten_create_wasm_audio_worklet_node = (contextHandle, name, options, 
     HEAPU32), heapIndex++, "loading")]);
     return channelCounts;
   }
-  var optionsOutputs = options ? (growMemViews(), HEAP32)[SAFE_HEAP_INDEX((growMemViews(), 
-  HEAP32), (((options) + (4)) >> 2), "loading")] : 0;
+  var optionsOutputs = options ? (growMemViews(), HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), 
+  HEAP32), (((options) + (4)) >> 2), "loading"))] : 0;
   var opts = options ? {
-    numberOfInputs: (growMemViews(), HEAP32)[SAFE_HEAP_INDEX((growMemViews(), HEAP32), ((options) >> 2), "loading")],
+    numberOfInputs: (growMemViews(), HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), HEAP32), ((options) >> 2), "loading"))],
     numberOfOutputs: optionsOutputs,
-    outputChannelCount: readChannelCountArray((growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), 
-    HEAPU32), (((options) + (8)) >> 2), "loading")], optionsOutputs),
-    channelCount: (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((options) + (12)) >> 2), "loading")] || undefined,
-    channelCountMode: [ , "clamped-max", "explicit" ][(growMemViews(), HEAP32)[SAFE_HEAP_INDEX((growMemViews(), 
-    HEAP32), (((options) + (16)) >> 2), "loading")]],
-    channelInterpretation: [ , "discrete" ][(growMemViews(), HEAP32)[SAFE_HEAP_INDEX((growMemViews(), 
-    HEAP32), (((options) + (20)) >> 2), "loading")]],
+    outputChannelCount: readChannelCountArray((growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), 
+    HEAPU32), (((options) + (8)) >> 2), "loading"))], optionsOutputs),
+    channelCount: (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((options) + (12)) >> 2), "loading"))] || undefined,
+    channelCountMode: [ , "clamped-max", "explicit" ][(growMemViews(), HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), 
+    HEAP32), (((options) + (16)) >> 2), "loading"))]],
+    channelInterpretation: [ , "discrete" ][(growMemViews(), HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), 
+    HEAP32), (((options) + (20)) >> 2), "loading"))]],
     processorOptions: {
       callback,
       userData,
@@ -1299,24 +1969,25 @@ var _emscripten_create_wasm_audio_worklet_node = (contextHandle, name, options, 
 };
 
 var _emscripten_create_wasm_audio_worklet_processor_async = (contextHandle, options, callback, userData) => {
-  var processorName = UTF8ToString((growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), 
-  HEAPU32), ((options) >> 2), "loading")]);
-  var numAudioParams = (growMemViews(), HEAP32)[SAFE_HEAP_INDEX((growMemViews(), HEAP32), (((options) + (4)) >> 2), "loading")];
-  var audioParamDescriptors = (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), 
-  HEAPU32), (((options) + (8)) >> 2), "loading")];
+  var processorName = UTF8ToString((growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), 
+  HEAPU32), ((options) >> 2), "loading"))]);
+  var numAudioParams = (growMemViews(), HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), 
+  HEAP32), (((options) + (4)) >> 2), "loading"))];
+  var audioParamDescriptors = (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), 
+  HEAPU32), (((options) + (8)) >> 2), "loading"))];
   var audioParams = [];
   var paramIndex = 0;
   while (numAudioParams--) {
     audioParams.push({
       name: paramIndex++,
-      defaultValue: (growMemViews(), HEAPF32)[SAFE_HEAP_INDEX((growMemViews(), HEAPF32), ((audioParamDescriptors) >> 2), "loading")],
-      minValue: (growMemViews(), HEAPF32)[SAFE_HEAP_INDEX((growMemViews(), HEAPF32), (((audioParamDescriptors) + (4)) >> 2), "loading")],
-      maxValue: (growMemViews(), HEAPF32)[SAFE_HEAP_INDEX((growMemViews(), HEAPF32), (((audioParamDescriptors) + (8)) >> 2), "loading")],
-      automationRate: ((growMemViews(), HEAP32)[SAFE_HEAP_INDEX((growMemViews(), HEAP32), (((audioParamDescriptors) + (12)) >> 2), "loading")] ? "k" : "a") + "-rate"
+      defaultValue: (growMemViews(), HEAPF32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPF32), ((audioParamDescriptors) >> 2), "loading"))],
+      minValue: (growMemViews(), HEAPF32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPF32), (((audioParamDescriptors) + (4)) >> 2), "loading"))],
+      maxValue: (growMemViews(), HEAPF32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPF32), (((audioParamDescriptors) + (8)) >> 2), "loading"))],
+      automationRate: ((growMemViews(), HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), HEAP32), (((audioParamDescriptors) + (12)) >> 2), "loading"))] ? "k" : "a") + "-rate"
     });
     audioParamDescriptors += 16;
   }
-  emAudio[contextHandle].audioWorklet["port"].postMessage({
+  emAudio[contextHandle].audioWorklet.port.postMessage({
     // Deliberately mangled and short names used here ('_wpn', the 'Worklet
     // Processor Name' used as a 'key' to verify the message type so as to
     // not get accidentally mixed with user submitted messages, the remainder
@@ -1341,25 +2012,20 @@ var _emscripten_destroy_web_audio_node = objectHandle => {
   delete emAudio[objectHandle];
 };
 
-var _emscripten_get_now;
+var runtimeKeepalivePush = () => {
+  runtimeKeepaliveCounter += 1;
+};
 
-// AudioWorkletGlobalScope does not have performance.now()
-// (https://github.com/WebAudio/web-audio-api/issues/2527), so if building
-// with
-// Audio Worklets enabled, do a dynamic check for its presence.
-if (globalThis.performance && performance.now) {
-  _emscripten_get_now = () => performance.now();
-} else {
-  _emscripten_get_now = Date.now;
-}
+var _emscripten_exit_with_live_runtime = () => {
+  runtimeKeepalivePush();
+  throw "unwind";
+};
 
 var getHeapMax = () => // Stay one Wasm page short of 4GB: while e.g. Chrome is able to allocate
 // full 4GB Wasm memories, the size will wrap back to 0 bytes in Wasm side
 // for any code that deals with heap sizes, which would require special
 // casing all heap size related code to treat 0 specially.
 1073741824;
-
-var alignMemory = (size, alignment) => Math.ceil(size / alignment) * alignment;
 
 var growMemory = size => {
   var oldHeapSize = wasmMemory.buffer.byteLength;
@@ -1421,125 +2087,7 @@ var _emscripten_resize_heap = requestedSize => {
   return false;
 };
 
-var _emscripten_sleep = function(ms) {
-  let innerFunc = () => new Promise(resolve => setTimeout(resolve, ms));
-  return Asyncify.handleAsync(innerFunc);
-};
-
-_emscripten_sleep.isAsync = true;
-
-var _wasmWorkersID = 1;
-
-var _emAudioDispatchProcessorCallback = e => {
-  var data = e.data;
-  // '_wsc' is short for 'wasm call', trying to use an identifier name that
-  // will never conflict with user code. This is used to call both the 3-param
-  // call (handle, true, userData) and the variable argument post functions.
-  var wasmCall = data["_wsc"];
-  wasmCall && getWasmTableEntry(wasmCall)(...data.args);
-};
-
-var stackAlloc = sz => __emscripten_stack_alloc(sz);
-
-var _emscripten_start_wasm_audio_worklet_thread_async = (contextHandle, stackLowestAddress, stackSize, callback, userData) => {
-  var audioContext = emAudio[contextHandle];
-  var audioWorklet = audioContext.audioWorklet;
-  var audioWorkletCreationFailed = () => {
-    ((a1, a2, a3) => dynCall_viii(callback, a1, a2, a3))(contextHandle, 0, userData);
-  };
-  // Does browser not support AudioWorklets?
-  if (!audioWorklet) {
-    return audioWorkletCreationFailed();
-  }
-  audioWorklet.addModule(locateFile("minisound_web.js")).then(() => {
-    // If this browser does not support the up-to-date AudioWorklet standard
-    // that has a MessagePort over to the AudioWorklet, then polyfill that by
-    // instantiating a dummy AudioWorkletNode to get a MessagePort over.
-    // Firefox added support in https://hg-edge.mozilla.org/integration/autoland/rev/ab38a1796126f2b3fc06475ffc5a625059af59c1
-    // Chrome ticket: https://crbug.com/446920095
-    // Safari ticket: https://webkit.org/b/299386
-    if (!audioWorklet["port"]) {
-      audioWorklet["port"] = {
-        postMessage: msg => {
-          if (msg["_boot"]) {
-            audioWorklet.bootstrapMessage = new AudioWorkletNode(audioContext, "em-bootstrap", {
-              processorOptions: msg
-            });
-            audioWorklet.bootstrapMessage["port"].onmessage = msg => {
-              audioWorklet["port"].onmessage(msg);
-            };
-          } else {
-            audioWorklet.bootstrapMessage["port"].postMessage(msg);
-          }
-        }
-      };
-    }
-    audioWorklet["port"].postMessage({
-      // This is the bootstrap message to the Audio Worklet.
-      "_boot": 1,
-      // Assign the loaded AudioWorkletGlobalScope a Wasm Worker ID so that
-      // it can utilized its own TLS slots, and it is recognized to not be
-      // the main browser thread.
-      wwID: _wasmWorkersID++,
-      wasm: wasmModule,
-      wasmMemory,
-      stackLowestAddress,
-      // sb = stack base
-      stackSize
-    });
-    audioWorklet["port"].onmessage = _emAudioDispatchProcessorCallback;
-    ((a1, a2, a3) => dynCall_viii(callback, a1, a2, a3))(contextHandle, 1, userData);
-  }).catch(audioWorkletCreationFailed);
-};
-
-var _fd_close = fd => 52;
-
-var _fd_read = (fd, iov, iovcnt, pnum) => 52;
-
-var INT53_MAX = 9007199254740992;
-
-var INT53_MIN = -9007199254740992;
-
-var bigintToI53Checked = num => (num < INT53_MIN || num > INT53_MAX) ? NaN : Number(num);
-
-function _fd_seek(fd, offset, whence, newOffset) {
-  offset = bigintToI53Checked(offset);
-  return 70;
-}
-
-var printCharBuffers = [ null, [], [] ];
-
-var printChar = (stream, curr) => {
-  var buffer = printCharBuffers[stream];
-  if (curr === 0 || curr === 10) {
-    (stream === 1 ? out : err)(UTF8ArrayToString(buffer));
-    buffer.length = 0;
-  } else {
-    buffer.push(curr);
-  }
-};
-
-var flush_NO_FILESYSTEM = () => {
-  // flush anything remaining in the buffers during shutdown
-  if (printCharBuffers[1].length) printChar(1, 10);
-  if (printCharBuffers[2].length) printChar(2, 10);
-};
-
-var _fd_write = (fd, iov, iovcnt, pnum) => {
-  // hack to support printf in SYSCALLS_REQUIRE_FILESYSTEM=0
-  var num = 0;
-  for (var i = 0; i < iovcnt; i++) {
-    var ptr = (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((iov) >> 2), "loading")];
-    var len = (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((iov) + (4)) >> 2), "loading")];
-    iov += 8;
-    for (var j = 0; j < len; j++) {
-      printChar(fd, (growMemViews(), HEAPU8)[SAFE_HEAP_INDEX((growMemViews(), HEAPU8), ptr + j, "loading")]);
-    }
-    num += len;
-  }
-  (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((pnum) >> 2), "storing")] = num;
-  return 0;
-};
+const ASYNCIFY_STACK_SIZE = 131072;
 
 var runAndAbortIfError = func => {
   try {
@@ -1547,10 +2095,6 @@ var runAndAbortIfError = func => {
   } catch (e) {
     abort(e);
   }
-};
-
-var runtimeKeepalivePush = () => {
-  runtimeKeepaliveCounter += 1;
 };
 
 var runtimeKeepalivePop = () => {
@@ -1561,7 +2105,7 @@ var Asyncify = {
   instrumentWasmImports(imports) {
     var importPattern = /^(invoke_.*|__asyncjs__.*)$/;
     for (let [x, original] of Object.entries(imports)) {
-      if (typeof original == "function") {
+      if (typeof original === "function") {
         let isAsyncifyImport = original.isAsync || importPattern.test(x);
       }
     }
@@ -1584,7 +2128,7 @@ var Asyncify = {
   instrumentWasmExports(exports) {
     var ret = {};
     for (let [x, original] of Object.entries(exports)) {
-      if (typeof original == "function") {
+      if (typeof original === "function") {
         var wrapper = Asyncify.instrumentFunction(original);
         ret[x] = wrapper;
       } else {
@@ -1600,7 +2144,6 @@ var Asyncify = {
     Disabled: 3
   },
   state: 0,
-  StackSize: 131072,
   currData: null,
   handleSleepReturnValue: 0,
   exportCallStack: [],
@@ -1619,16 +2162,17 @@ var Asyncify = {
     return Asyncify.callstackFuncToId.get(func);
   },
   maybeStopUnwind() {
-    if (Asyncify.currData && Asyncify.state === Asyncify.State.Unwinding && Asyncify.exportCallStack.length === 0) {
+    if (Asyncify.currData && Asyncify.state === Asyncify.State.Unwinding && !Asyncify.exportCallStack.length) {
       // We just finished unwinding.
       // Be sure to set the state before calling any other functions to avoid
       // possible infinite recursion here (For example in debug pthread builds
       // the dbg() function itself can call back into WebAssembly to get the
       // current pthread_self() pointer).
       Asyncify.state = Asyncify.State.Normal;
+      runtimeKeepalivePush();
       // Keep the runtime alive so that a re-wind can be done later.
       runAndAbortIfError(_asyncify_stop_unwind);
-      if (typeof Fibers != "undefined") {
+      if (typeof Fibers !== "undefined") {
         Fibers.trampoline();
       }
     }
@@ -1649,22 +2193,22 @@ var Asyncify = {
     // The Asyncify ABI only interprets the first two fields, the rest is for the runtime.
     // We also embed a stack in the same memory region here, right next to the structure.
     // This struct is also defined as asyncify_data_t in emscripten/fiber.h
-    var ptr = _malloc(12 + Asyncify.StackSize);
-    Asyncify.setDataHeader(ptr, ptr + 12, Asyncify.StackSize);
+    var ptr = _malloc(12 + ASYNCIFY_STACK_SIZE);
+    Asyncify.setDataHeader(ptr, ptr + 12, ASYNCIFY_STACK_SIZE);
     Asyncify.setDataRewindFunc(ptr);
     return ptr;
   },
   setDataHeader(ptr, stack, stackSize) {
-    (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((ptr) >> 2), "storing")] = stack;
-    (growMemViews(), HEAPU32)[SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((ptr) + (4)) >> 2), "storing")] = stack + stackSize;
+    (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((ptr) >> 2), "storing"))] = stack;
+    (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((ptr) + (4)) >> 2), "storing"))] = stack + stackSize;
   },
   setDataRewindFunc(ptr) {
     var bottomOfCallStack = Asyncify.exportCallStack[0];
     var rewindId = Asyncify.getCallStackId(bottomOfCallStack);
-    (growMemViews(), HEAP32)[SAFE_HEAP_INDEX((growMemViews(), HEAP32), (((ptr) + (8)) >> 2), "storing")] = rewindId;
+    (growMemViews(), HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), HEAP32), (((ptr) + (8)) >> 2), "storing"))] = rewindId;
   },
   getDataRewindFunc(ptr) {
-    var id = (growMemViews(), HEAP32)[SAFE_HEAP_INDEX((growMemViews(), HEAP32), (((ptr) + (8)) >> 2), "loading")];
+    var id = (growMemViews(), HEAP32)[(SAFE_HEAP_INDEX((growMemViews(), HEAP32), (((ptr) + (8)) >> 2), "loading"))];
     var func = Asyncify.callStackIdToFunc.get(id);
     return func;
   },
@@ -1673,6 +2217,7 @@ var Asyncify = {
     var func = Asyncify.funcWrappers.get(original);
     // Once we have rewound and the stack we no longer need to artificially
     // keep the runtime alive.
+    runtimeKeepalivePop();
     return callUserCallback(func);
   },
   handleSleep(startAsync) {
@@ -1694,7 +2239,7 @@ var Asyncify = {
         }
         Asyncify.state = Asyncify.State.Rewinding;
         runAndAbortIfError(() => _asyncify_start_rewind(Asyncify.currData));
-        if (typeof MainLoop != "undefined" && MainLoop.func) {
+        if (typeof MainLoop !== "undefined" && MainLoop.func) {
           MainLoop.resume();
         }
         var asyncWasmReturnValue, isError = false;
@@ -1738,7 +2283,7 @@ var Asyncify = {
         Asyncify.state = Asyncify.State.Unwinding;
         // TODO: reuse, don't alloc/free every sleep
         Asyncify.currData = Asyncify.allocateData();
-        if (typeof MainLoop != "undefined" && MainLoop.func) {
+        if (typeof MainLoop !== "undefined" && MainLoop.func) {
           MainLoop.pause();
         }
         runAndAbortIfError(() => _asyncify_start_unwind(Asyncify.currData));
@@ -1750,7 +2295,9 @@ var Asyncify = {
       _free(Asyncify.currData);
       Asyncify.currData = null;
       // Call all sleep callbacks now that the sleep-resume is all done.
-      Asyncify.sleepCallbacks.forEach(callUserCallback);
+      for (var cb of Asyncify.sleepCallbacks) {
+        callUserCallback(cb);
+      }
     } else {
       abort(`invalid state: ${Asyncify.state}`);
     }
@@ -1762,34 +2309,87 @@ var Asyncify = {
   })
 };
 
+function _emscripten_sleep(ms) {
+  let innerFunc = () => new Promise(resolve => setTimeout(resolve, ms));
+  return Asyncify.handleAsync(innerFunc);
+}
+
+_emscripten_sleep.isAsync = true;
+
+function _fd_close(fd) {
+  if (ENVIRONMENT_IS_PTHREAD) return proxyToMainThread(6, 0, 1, fd);
+  return ENOSYS;
+}
+
+function _fd_read(fd, iov, iovcnt, pnum) {
+  if (ENVIRONMENT_IS_PTHREAD) return proxyToMainThread(7, 0, 1, fd, iov, iovcnt, pnum);
+  return ENOSYS;
+}
+
+const ESPIPE = 70;
+
+function _fd_seek(fd, offset, whence, newOffset) {
+  if (ENVIRONMENT_IS_PTHREAD) return proxyToMainThread(8, 0, 1, fd, offset, whence, newOffset);
+  offset = bigintToI53Checked(offset);
+  return ESPIPE;
+}
+
+var printCharBuffers = [ null, [], [] ];
+
+var printChar = (stream, curr) => {
+  var buffer = printCharBuffers[stream];
+  if (!curr || curr === 10) {
+    (stream === 1 ? out : err)(UTF8ArrayToString(buffer));
+    buffer.length = 0;
+  } else {
+    buffer.push(curr);
+  }
+};
+
+var flush_NO_FILESYSTEM = () => {
+  // flush anything remaining in the buffers during shutdown
+  if (printCharBuffers[1].length) printChar(1, 10);
+  if (printCharBuffers[2].length) printChar(2, 10);
+};
+
+function _fd_write(fd, iov, iovcnt, pnum) {
+  if (ENVIRONMENT_IS_PTHREAD) return proxyToMainThread(9, 0, 1, fd, iov, iovcnt, pnum);
+  // hack to support printf in SYSCALLS_REQUIRE_FILESYSTEM=0
+  var num = 0;
+  for (var i = 0; i < iovcnt; i++) {
+    var ptr = (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((iov) >> 2), "loading"))];
+    var len = (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), (((iov) + (4)) >> 2), "loading"))];
+    iov += 8;
+    for (var j = 0; j < len; j++) {
+      printChar(fd, (growMemViews(), HEAPU8)[SAFE_HEAP_INDEX((growMemViews(), HEAPU8), ptr + j, "loading")]);
+    }
+    num += len;
+  }
+  (growMemViews(), HEAPU32)[(SAFE_HEAP_INDEX((growMemViews(), HEAPU32), ((pnum) >> 2), "storing"))] = num;
+  return 0;
+}
+
 var getCFunc = ident => {
   var func = Module["_" + ident];
   // closure exported function
   return func;
 };
 
-var writeArrayToMemory = (array, buffer) => {
-  (growMemViews(), HEAP8).set(array, buffer);
-};
-
 var lengthBytesUTF8 = str => {
   var len = 0;
   for (var i = 0; i < str.length; ++i) {
-    // Gotcha: charCodeAt returns a 16-bit word that is a UTF-16 encoded code
-    // unit, not a Unicode code point of the character! So decode
-    // UTF16->UTF32->UTF8.
-    // See http://unicode.org/faq/utf_bom.html#utf16-3
-    var c = str.charCodeAt(i);
-    // possibly a lead surrogate
-    if (c <= 127) {
+    var u = str.codePointAt(i);
+    if (u <= 127) {
       len++;
-    } else if (c <= 2047) {
+    } else if (u <= 2047) {
       len += 2;
-    } else if (c >= 55296 && c <= 57343) {
-      len += 4;
-      ++i;
-    } else {
+    } else if (u <= 65535) {
       len += 3;
+    } else {
+      len += 4;
+      // Gotcha: if codePoint is over 0xFFFF, it is represented as a surrogate pair in UTF-16.
+      // We need to manually skip over the second code unit for correct iteration.
+      i++;
     }
   }
   return len;
@@ -1845,6 +2445,10 @@ var stringToUTF8OnStack = str => {
   return ret;
 };
 
+var writeArrayToMemory = (array, buffer) => {
+  (growMemViews(), HEAP8).set(array, buffer);
+};
+
 /**
    * @param {string|null=} returnType
    * @param {Array=} argTypes
@@ -1881,7 +2485,7 @@ var stringToUTF8OnStack = str => {
     for (var i = 0; i < args.length; i++) {
       var converter = toC[argTypes[i]];
       if (converter) {
-        if (stack === 0) stack = stackSave();
+        if (!stack) stack = stackSave();
         cArgs[i] = converter(args[i]);
       } else {
         cArgs[i] = args[i];
@@ -1893,7 +2497,7 @@ var stringToUTF8OnStack = str => {
   var ret = func(...cArgs);
   function onDone(ret) {
     runtimeKeepalivePop();
-    if (stack !== 0) stackRestore(stack);
+    if (stack) stackRestore(stack);
     return convertReturnValue(ret);
   }
   var asyncMode = opts?.async;
@@ -1912,6 +2516,10 @@ var stringToUTF8OnStack = str => {
   return ret;
 };
 
+var _exit = exitJS;
+
+PThread.init();
+
 // End JS library code
 // include: postlibrary.js
 // This file is included after the automatically-generated JS library code
@@ -1924,14 +2532,16 @@ var stringToUTF8OnStack = str => {
   if (Module["noExitRuntime"]) noExitRuntime = Module["noExitRuntime"];
   if (Module["print"]) out = Module["print"];
   if (Module["printErr"]) err = Module["printErr"];
-  if (Module["wasmBinary"]) wasmBinary = Module["wasmBinary"];
   // End ATMODULES hooks
-  if (Module["arguments"]) arguments_ = Module["arguments"];
+  if (Module["arguments"]) programArgs = Module["arguments"];
   if (Module["thisProgram"]) thisProgram = Module["thisProgram"];
-  if (Module["preInit"]) {
-    if (typeof Module["preInit"] == "function") Module["preInit"] = [ Module["preInit"] ];
-    while (Module["preInit"].length > 0) {
-      Module["preInit"].shift()();
+  var preInit = Module["preInit"];
+  if (preInit) {
+    if (typeof preInit === "function") Module["preInit"] = preInit = [ preInit ];
+    // Written as a loop so that preInit functions that themselves add more
+    // preInit functions.  Is this actually needed?
+    while (preInit.length > 0) {
+      preInit.shift()();
     }
   }
 }
@@ -1943,8 +2553,14 @@ Module["ccall"] = ccall;
 // Begin JS library exports
 // End JS library exports
 // end include: postlibrary.js
+// proxiedFunctionTable specifies the list of functions that can be called
+// either synchronously or asynchronously from other threads in postMessage()d
+// or internally queued events. This way a pthread in a Worker can synchronously
+// access e.g. the DOM on the main thread.
+var proxiedFunctionTable = [ exitOnMainThread, _proc_exit, pthreadCreateProxied, ___syscall_fcntl64, ___syscall_ioctl, ___syscall_openat, _fd_close, _fd_read, _fd_seek, _fd_write ];
+
 var ASM_CONSTS = {
-  45592: ($0, $1, $2, $3, $4) => {
+  46904: ($0, $1, $2, $3, $4) => {
     if (typeof window === "undefined" || (window.AudioContext || window.webkitAudioContext) === undefined) {
       return 0;
     }
@@ -2016,10 +2632,10 @@ var ASM_CONSTS = {
     window.miniaudio.referenceCount += 1;
     return 1;
   },
-  47770: () => {
+  49082: () => {
     if (typeof (window.miniaudio) !== "undefined") {
-      miniaudio.unlock_event_types.map(function(event_type) {
-        document.removeEventListener(event_type, miniaudio.unlock, true);
+      window.miniaudio.unlock_event_types.map(function(event_type) {
+        document.removeEventListener(event_type, window.miniaudio.unlock, true);
       });
       window.miniaudio.referenceCount -= 1;
       if (window.miniaudio.referenceCount === 0) {
@@ -2027,8 +2643,8 @@ var ASM_CONSTS = {
       }
     }
   },
-  48060: () => (navigator.mediaDevices !== undefined && navigator.mediaDevices.getUserMedia !== undefined),
-  48164: () => {
+  49386: () => (navigator.mediaDevices !== undefined && navigator.mediaDevices.getUserMedia !== undefined),
+  49490: () => {
     try {
       var temp = new (window.AudioContext || window.webkitAudioContext);
       var sampleRate = temp.sampleRate;
@@ -2038,12 +2654,12 @@ var ASM_CONSTS = {
       return 0;
     }
   },
-  48335: ($0, $1) => window.miniaudio.track_device({
+  49661: ($0, $1) => window.miniaudio.track_device({
     webaudio: emscriptenGetAudioObject($0),
     state: 1,
     pDevice: $1
   }),
-  48444: ($0, $1) => {
+  49770: ($0, $1) => {
     var getUserMediaResult = 0;
     var audioWorklet = emscriptenGetAudioObject($0);
     var audioContext = emscriptenGetAudioObject($1);
@@ -2061,14 +2677,14 @@ var ASM_CONSTS = {
     });
     return getUserMediaResult;
   },
-  49006: ($0, $1) => {
+  50332: ($0, $1) => {
     var audioWorklet = emscriptenGetAudioObject($0);
     var audioContext = emscriptenGetAudioObject($1);
     audioWorklet.connect(audioContext.destination);
     return 0;
   },
-  49166: $0 => emscriptenGetAudioObject($0).sampleRate,
-  49218: $0 => {
+  50492: $0 => emscriptenGetAudioObject($0).sampleRate,
+  50544: $0 => {
     var device = window.miniaudio.get_device_by_index($0);
     if (device.streamNode !== undefined) {
       device.streamNode.disconnect();
@@ -2076,15 +2692,15 @@ var ASM_CONSTS = {
     }
     device.pDevice = undefined;
   },
-  49409: $0 => {
+  50735: $0 => {
     window.miniaudio.untrack_device_by_index($0);
   },
-  49459: $0 => {
+  50785: $0 => {
     var device = window.miniaudio.get_device_by_index($0);
     device.webaudio.resume();
     device.state = window.miniaudio.device_state.started;
   },
-  49598: $0 => {
+  50924: $0 => {
     var device = window.miniaudio.get_device_by_index($0);
     device.webaudio.suspend();
     device.state = window.miniaudio.device_state.stopped;
@@ -2092,25 +2708,28 @@ var ASM_CONSTS = {
 };
 
 // Imports from the Wasm binary.
-var _engine_alloc, _engine_init, _engine_uninit, _engine_start, _engine_load_sound, _free, _engine_generate_waveform, _engine_generate_noise, _engine_generate_pulse, _rec_alloc, _rec_uninit, _rec_end, _malloc, _recorder_alloc, _recorder_init, _recorder_uninit, _recorder_get_is_recording, _recorder_start, _recorder_save_rec, _recorder_resume_rec, _recorder_pause_rec, _sound_alloc, _sound_unload, _sound_play, _sound_pause, _sound_stop, _sound_get_volume, _sound_set_volume, _sound_get_duration, _sound_get_is_playing, _sound_get_cursor, _sound_set_cursor, _sound_get_pitch, _sound_set_pitch, _sound_get_encoded_data, _sound_get_waveform_data, _sound_get_noise_data, _sound_get_pulse_data, _encoded_sound_data_get_is_looped, _encoded_sound_data_set_looped, _pulse_sound_data_get_freq, _pulse_sound_data_set_freq, _pulse_sound_data_get_duty_cycle, _pulse_sound_data_set_duty_cycle, _waveform_sound_data_get_type, _waveform_sound_data_set_type, _waveform_sound_data_get_freq, _waveform_sound_data_set_freq, _ma_device__on_notification_unlocked, _ma_malloc_emscripten, _ma_free_emscripten, _ma_device_process_pcm_frames_capture__webaudio, _ma_device_process_pcm_frames_playback__webaudio, _emscripten_stack_get_end, _emscripten_stack_get_base, _sbrk, _emscripten_get_sbrk_ptr, _emscripten_stack_init, _emscripten_stack_get_free, __emscripten_stack_restore, __emscripten_stack_alloc, _emscripten_stack_get_current, __emscripten_wasm_worker_initialize, dynCall_iiiii, dynCall_iiji, dynCall_ii, dynCall_vi, dynCall_viiii, dynCall_vii, dynCall_iiiji, dynCall_iij, dynCall_iiiiiii, dynCall_iii, dynCall_iiii, dynCall_viii, dynCall_iiiiiiii, dynCall_jii, dynCall_iiiiiiiii, dynCall_iiiiii, dynCall_viiiii, dynCall_jiji, dynCall_iidiiii, _asyncify_start_unwind, _asyncify_stop_unwind, _asyncify_start_rewind, _asyncify_stop_rewind, __indirect_function_table, wasmTable;
+var _engine_alloc, _engine_init, _engine_uninit, _engine_dealloc, _free, _engine_start, _engine_load_sound, _engine_generate_waveform, _engine_generate_noise, _engine_generate_pulse, _rec_alloc, _rec_uninit, _rec_end, _rec_dealloc, _malloc, _recorder_alloc, _recorder_init, _recorder_uninit, _recorder_dealloc, _recorder_get_is_recording, _recorder_start, _recorder_save_rec, _recorder_resume_rec, _recorder_pause_rec, _sound_alloc, _sound_unload, _sound_dealloc, _sound_play, _sound_pause, _sound_stop, _sound_get_volume, _sound_set_volume, _sound_get_duration, _sound_get_is_playing, _sound_get_cursor, _sound_set_cursor, _sound_get_pitch, _sound_set_pitch, _sound_get_encoded_data, _sound_get_waveform_data, _sound_get_noise_data, _sound_get_pulse_data, _encoded_sound_data_get_is_looped, _encoded_sound_data_set_looped, _pulse_sound_data_get_freq, _pulse_sound_data_set_freq, _pulse_sound_data_get_duty_cycle, _pulse_sound_data_set_duty_cycle, _waveform_sound_data_get_type, _waveform_sound_data_set_type, _waveform_sound_data_get_freq, _waveform_sound_data_set_freq, _ma_device__on_notification_unlocked, _ma_malloc_emscripten, _ma_free_emscripten, _ma_device_process_pcm_frames_capture__webaudio, _ma_device_process_pcm_frames_playback__webaudio, __emscripten_tls_init, _pthread_self, __emscripten_thread_init, ___set_thread_state, __emscripten_thread_crashed, _emscripten_stack_get_end, _emscripten_stack_get_base, __emscripten_run_js_on_main_thread_done, __emscripten_run_js_on_main_thread, __emscripten_thread_free_data, __emscripten_thread_exit, __emscripten_check_mailbox, _sbrk, _emscripten_get_sbrk_ptr, _setThrew, _emscripten_stack_init, _emscripten_stack_set_limits, _emscripten_stack_get_free, __emscripten_stack_restore, __emscripten_stack_alloc, _emscripten_stack_get_current, __emscripten_wasm_worker_initialize, dynCall_iiiii, dynCall_iiji, dynCall_ii, dynCall_vi, dynCall_viiii, dynCall_vii, dynCall_iiiji, dynCall_iij, dynCall_iiiiiii, dynCall_iii, dynCall_iiii, dynCall_viii, dynCall_iiiiiiii, dynCall_jii, dynCall_iiiiiiiii, dynCall_iiiiii, dynCall_viiiii, dynCall_jiji, dynCall_i, dynCall_iidiiiii, _asyncify_start_unwind, _asyncify_stop_unwind, _asyncify_start_rewind, _asyncify_stop_rewind, __indirect_function_table, wasmTable;
 
 function assignWasmExports(wasmExports) {
   _engine_alloc = Module["_engine_alloc"] = wasmExports["engine_alloc"];
   _engine_init = Module["_engine_init"] = wasmExports["engine_init"];
   _engine_uninit = Module["_engine_uninit"] = wasmExports["engine_uninit"];
+  _engine_dealloc = Module["_engine_dealloc"] = wasmExports["engine_dealloc"];
+  _free = Module["_free"] = wasmExports["free"];
   _engine_start = Module["_engine_start"] = wasmExports["engine_start"];
   _engine_load_sound = Module["_engine_load_sound"] = wasmExports["engine_load_sound"];
-  _free = Module["_free"] = wasmExports["free"];
   _engine_generate_waveform = Module["_engine_generate_waveform"] = wasmExports["engine_generate_waveform"];
   _engine_generate_noise = Module["_engine_generate_noise"] = wasmExports["engine_generate_noise"];
   _engine_generate_pulse = Module["_engine_generate_pulse"] = wasmExports["engine_generate_pulse"];
   _rec_alloc = Module["_rec_alloc"] = wasmExports["rec_alloc"];
   _rec_uninit = Module["_rec_uninit"] = wasmExports["rec_uninit"];
   _rec_end = Module["_rec_end"] = wasmExports["rec_end"];
+  _rec_dealloc = Module["_rec_dealloc"] = wasmExports["rec_dealloc"];
   _malloc = Module["_malloc"] = wasmExports["malloc"];
   _recorder_alloc = Module["_recorder_alloc"] = wasmExports["recorder_alloc"];
   _recorder_init = Module["_recorder_init"] = wasmExports["recorder_init"];
   _recorder_uninit = Module["_recorder_uninit"] = wasmExports["recorder_uninit"];
+  _recorder_dealloc = Module["_recorder_dealloc"] = wasmExports["recorder_dealloc"];
   _recorder_get_is_recording = Module["_recorder_get_is_recording"] = wasmExports["recorder_get_is_recording"];
   _recorder_start = Module["_recorder_start"] = wasmExports["recorder_start"];
   _recorder_save_rec = Module["_recorder_save_rec"] = wasmExports["recorder_save_rec"];
@@ -2118,6 +2737,7 @@ function assignWasmExports(wasmExports) {
   _recorder_pause_rec = Module["_recorder_pause_rec"] = wasmExports["recorder_pause_rec"];
   _sound_alloc = Module["_sound_alloc"] = wasmExports["sound_alloc"];
   _sound_unload = Module["_sound_unload"] = wasmExports["sound_unload"];
+  _sound_dealloc = Module["_sound_dealloc"] = wasmExports["sound_dealloc"];
   _sound_play = Module["_sound_play"] = wasmExports["sound_play"];
   _sound_pause = Module["_sound_pause"] = wasmExports["sound_pause"];
   _sound_stop = Module["_sound_stop"] = wasmExports["sound_stop"];
@@ -2148,11 +2768,23 @@ function assignWasmExports(wasmExports) {
   _ma_free_emscripten = Module["_ma_free_emscripten"] = wasmExports["ma_free_emscripten"];
   _ma_device_process_pcm_frames_capture__webaudio = Module["_ma_device_process_pcm_frames_capture__webaudio"] = wasmExports["ma_device_process_pcm_frames_capture__webaudio"];
   _ma_device_process_pcm_frames_playback__webaudio = Module["_ma_device_process_pcm_frames_playback__webaudio"] = wasmExports["ma_device_process_pcm_frames_playback__webaudio"];
+  __emscripten_tls_init = wasmExports["_emscripten_tls_init"];
+  _pthread_self = wasmExports["pthread_self"];
+  __emscripten_thread_init = wasmExports["_emscripten_thread_init"];
+  ___set_thread_state = wasmExports["__set_thread_state"];
+  __emscripten_thread_crashed = wasmExports["_emscripten_thread_crashed"];
   _emscripten_stack_get_end = wasmExports["emscripten_stack_get_end"];
   _emscripten_stack_get_base = wasmExports["emscripten_stack_get_base"];
+  __emscripten_run_js_on_main_thread_done = wasmExports["_emscripten_run_js_on_main_thread_done"];
+  __emscripten_run_js_on_main_thread = wasmExports["_emscripten_run_js_on_main_thread"];
+  __emscripten_thread_free_data = wasmExports["_emscripten_thread_free_data"];
+  __emscripten_thread_exit = wasmExports["_emscripten_thread_exit"];
+  __emscripten_check_mailbox = wasmExports["_emscripten_check_mailbox"];
   _sbrk = wasmExports["sbrk"];
   _emscripten_get_sbrk_ptr = wasmExports["emscripten_get_sbrk_ptr"];
+  _setThrew = wasmExports["setThrew"];
   _emscripten_stack_init = wasmExports["emscripten_stack_init"];
+  _emscripten_stack_set_limits = wasmExports["emscripten_stack_set_limits"];
   _emscripten_stack_get_free = wasmExports["emscripten_stack_get_free"];
   __emscripten_stack_restore = wasmExports["_emscripten_stack_restore"];
   __emscripten_stack_alloc = wasmExports["_emscripten_stack_alloc"];
@@ -2176,7 +2808,8 @@ function assignWasmExports(wasmExports) {
   dynCall_iiiiii = dynCalls["iiiiii"] = wasmExports["dynCall_iiiiii"];
   dynCall_viiiii = dynCalls["viiiii"] = wasmExports["dynCall_viiiii"];
   dynCall_jiji = dynCalls["jiji"] = wasmExports["dynCall_jiji"];
-  dynCall_iidiiii = dynCalls["iidiiii"] = wasmExports["dynCall_iidiiii"];
+  dynCall_i = dynCalls["i"] = wasmExports["dynCall_i"];
+  dynCall_iidiiiii = dynCalls["iidiiiii"] = wasmExports["dynCall_iidiiiii"];
   _asyncify_start_unwind = wasmExports["asyncify_start_unwind"];
   _asyncify_stop_unwind = wasmExports["asyncify_stop_unwind"];
   _asyncify_start_rewind = wasmExports["asyncify_start_rewind"];
@@ -2189,21 +2822,32 @@ var wasmImports;
 function assignWasmImports() {
   wasmImports = {
     /** @export */ __assert_fail: ___assert_fail,
+    /** @export */ __pthread_create_js: ___pthread_create_js,
     /** @export */ __syscall_fcntl64: ___syscall_fcntl64,
     /** @export */ __syscall_ioctl: ___syscall_ioctl,
     /** @export */ __syscall_openat: ___syscall_openat,
+    /** @export */ _emscripten_create_audio_worklet: __emscripten_create_audio_worklet,
+    /** @export */ _emscripten_init_main_thread_js: __emscripten_init_main_thread_js,
+    /** @export */ _emscripten_notify_mailbox_postmessage: __emscripten_notify_mailbox_postmessage,
+    /** @export */ _emscripten_receive_on_main_thread_js: __emscripten_receive_on_main_thread_js,
+    /** @export */ _emscripten_thread_cleanup: __emscripten_thread_cleanup,
+    /** @export */ _emscripten_thread_mailbox_await: __emscripten_thread_mailbox_await,
+    /** @export */ _emscripten_thread_set_strongref: __emscripten_thread_set_strongref,
     /** @export */ alignfault,
+    /** @export */ clock_time_get: _clock_time_get,
     /** @export */ emscripten_asm_const_int: _emscripten_asm_const_int,
     /** @export */ emscripten_audio_context_quantum_size: _emscripten_audio_context_quantum_size,
+    /** @export */ emscripten_check_blocking_allowed: _emscripten_check_blocking_allowed,
     /** @export */ emscripten_create_audio_context: _emscripten_create_audio_context,
     /** @export */ emscripten_create_wasm_audio_worklet_node: _emscripten_create_wasm_audio_worklet_node,
     /** @export */ emscripten_create_wasm_audio_worklet_processor_async: _emscripten_create_wasm_audio_worklet_processor_async,
     /** @export */ emscripten_destroy_audio_context: _emscripten_destroy_audio_context,
     /** @export */ emscripten_destroy_web_audio_node: _emscripten_destroy_web_audio_node,
+    /** @export */ emscripten_exit_with_live_runtime: _emscripten_exit_with_live_runtime,
     /** @export */ emscripten_get_now: _emscripten_get_now,
     /** @export */ emscripten_resize_heap: _emscripten_resize_heap,
     /** @export */ emscripten_sleep: _emscripten_sleep,
-    /** @export */ emscripten_start_wasm_audio_worklet_thread_async: _emscripten_start_wasm_audio_worklet_thread_async,
+    /** @export */ exit: _exit,
     /** @export */ fd_close: _fd_close,
     /** @export */ fd_read: _fd_read,
     /** @export */ fd_seek: _fd_seek,
@@ -2215,6 +2859,113 @@ function assignWasmImports() {
 
 // include: postamble.js
 // === Auto-generated postamble setup entry stuff ===
+// include: runtime_pthread.js
+// Pthread Web Worker handling code.
+// This code runs only on pthread web workers and handles pthread setup
+// and communication with the main thread via postMessage.
+var startWorker;
+
+if (ENVIRONMENT_IS_PTHREAD) {
+  // Thread-local guard variable for one-time init of the JS state
+  var initializedJS = false;
+  // Turn unhandled rejected promises into errors so that the main thread will be
+  // notified about them.
+  self.onunhandledrejection = e => {
+    throw e.reason || e;
+  };
+  function handleMessage(e) {
+    try {
+      var msgData = e.data;
+      //dbg('msgData: ' + Object.keys(msgData));
+      var cmd = msgData.cmd;
+      if (cmd == CMD_LOAD) {
+        // Preload command that is called once per worker to parse and load the Emscripten code.
+        // Until we initialize the runtime, queue up any further incoming messages.
+        let messageQueue = [];
+        self.onmessage = e => messageQueue.push(e);
+        // And add a callback for when the runtime is initialized.
+        startWorker = () => {
+          // Notify the main thread that this thread has loaded.
+          postMessage({
+            cmd: CMD_LOADED
+          });
+          // Process any messages that were queued before the thread was ready.
+          for (let msg of messageQueue) {
+            handleMessage(msg);
+          }
+          // Restore the real message handler.
+          self.onmessage = handleMessage;
+        };
+        // Use `const` here to ensure that the variable is scoped only to
+        // that iteration, allowing safe reference from a closure.
+        for (const handler of msgData.handlers) {
+          // If the main module has a handler for a certain event, but no
+          // handler exists on the pthread worker, then proxy that handler
+          // back to the main thread.
+          if (!Module[handler] || Module[handler].proxy) {
+            Module[handler] = (...args) => {
+              postMessage({
+                cmd: CMD_CALL_HANDLER,
+                handler,
+                args
+              });
+            };
+            // Rebind the out / err handlers if needed
+            if (handler == "print") out = Module[handler];
+            if (handler == "printErr") err = Module[handler];
+          }
+        }
+        wasmMemory = msgData.wasmMemory;
+        updateMemoryViews();
+        wasmModule = msgData.wasmModule;
+        createWasm();
+        run();
+        startWorker();
+      } else if (cmd == CMD_RUN) {
+        // Call inside JS module to set up the stack frame for this pthread in JS module scope.
+        // This needs to be the first thing that we do, as we cannot call to any C/C++ functions
+        // until the thread stack is initialized.
+        establishStackSpace(msgData.pthread_ptr);
+        // Pass the thread address to wasm to store it for fast access.
+        __emscripten_thread_init(msgData.pthread_ptr, /*is_main=*/ 0, /*is_runtime=*/ 0, /*can_block=*/ 1, 0, 0);
+        PThread.threadInitTLS();
+        // Await mailbox notifications with `Atomics.waitAsync` so we can start
+        // using the fast `Atomics.notify` notification path.
+        __emscripten_thread_mailbox_await(msgData.pthread_ptr);
+        if (!initializedJS) {
+          initializedJS = true;
+        }
+        try {
+          invokeEntryPoint(msgData.start_routine, msgData.arg);
+        } catch (ex) {
+          if (ex != "unwind") {
+            // The pthread "crashed".  Do not call `_emscripten_thread_exit` (which
+            // would make this thread joinable).  Instead, re-throw the exception
+            // and let the top level handler propagate it back to the main thread.
+            throw ex;
+          }
+        }
+      } else if (cmd == CMD_CHECK_MAILBOX) {
+        if (initializedJS) {
+          checkMailbox();
+        }
+      } else if (cmd) {
+        // The received message looks like something that should be handled by this message
+        // handler, (since there is a cmd field present), but is not one of the
+        // recognized commands:
+        err(`worker: received unknown command ${cmd}`);
+        err(msgData);
+      }
+    } catch (ex) {
+      if (runtimeInitialized) __emscripten_thread_crashed();
+      throw ex;
+    }
+  }
+  self.onmessage = handleMessage;
+}
+
+// ENVIRONMENT_IS_PTHREAD
+// end include: runtime_pthread.js
 function stackCheckInit() {
   // This is normally called automatically during __wasm_call_ctors but need to
   // get these values before even running any of the ctors so we call it redundantly
@@ -2224,50 +2975,33 @@ function stackCheckInit() {
   writeStackCookie();
 }
 
-function run() {
-  if (runDependencies > 0) {
-    dependenciesFulfilled = run;
-    return;
-  }
-  if ((ENVIRONMENT_IS_WASM_WORKER)) {
+async function run() {
+  if ((ENVIRONMENT_IS_PTHREAD || ENVIRONMENT_IS_WASM_WORKER)) {
     initRuntime();
     return;
   }
   stackCheckInit();
   preRun();
-  // a preRun added a dependency, run will be called later
-  if (runDependencies > 0) {
-    dependenciesFulfilled = run;
-    return;
+  var setStatus = Module["setStatus"];
+  if (setStatus) {
+    setStatus("Running...");
+    // Yield to the event loop to allow the browser to paint "Running..."
+    await new Promise(resolve => setTimeout(resolve, 1));
+    // Then we want to clear the status text, but only after the rest of this function runs.
+    setTimeout(setStatus, 1, "");
   }
-  function doRun() {
-    // run may have just been called through dependencies being fulfilled just in this very frame,
-    // or while the async setStatus time below was happening
-    Module["calledRun"] = true;
-    if (ABORT) return;
-    initRuntime();
-    Module["onRuntimeInitialized"]?.();
-    postRun();
-  }
-  if (Module["setStatus"]) {
-    Module["setStatus"]("Running...");
-    setTimeout(() => {
-      setTimeout(() => Module["setStatus"](""), 1);
-      doRun();
-    }, 1);
-  } else {
-    doRun();
-  }
-  checkStackCookie();
+  if (ABORT) return;
+  initRuntime();
+  Module["onRuntimeInitialized"]?.();
+  postRun();
 }
 
 var wasmExports;
 
-if ((!(ENVIRONMENT_IS_WASM_WORKER))) {
+if ((!(ENVIRONMENT_IS_PTHREAD || ENVIRONMENT_IS_WASM_WORKER))) {
   // Call createWasm on startup if we are the main thread.
   // Worker threads call this once they receive the module via postMessage
   // With async instantation wasmExports is assigned asynchronously when the
   // instance is received.
-  createWasm();
-  run();
+  createWasm().then(() => run());
 }

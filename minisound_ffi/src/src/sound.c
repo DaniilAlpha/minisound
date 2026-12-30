@@ -45,11 +45,7 @@ static void on_sound_ended(void *const vself, ma_sound *const _) {
  ************/
 
 Sound *sound_alloc(void) { return malloc0(sizeof(Sound)); }
-Result sound_init(
-    Sound *const self,
-    SoundData const sound_data,
-    ma_engine *const engine
-) {
+Result sound_init(Sound *const self, SoundData const sound_data, ma_engine *const engine) {
     if (self->state != SOUND_STATE_UNINITIALIZED) return Ok;
 
     ma_result r;
@@ -65,8 +61,7 @@ Result sound_init(
              // &notifications,
              &self->sound
          )) != MA_SUCCESS)
-        return error("miniaudio sound initialization error (code: %i)!", r),
-               UnknownErr;
+        return error("miniaudio sound initialization error (code: %i)!", r), UnknownErr;
     ma_sound_set_end_callback(&self->sound, on_sound_ended, self);
 
     self->sound_data = sound_data;
@@ -84,6 +79,7 @@ void sound_unload(Sound *const self) {
 
     self->state = SOUND_STATE_UNINITIALIZED;
 }
+void sound_dealloc(Sound *const self) { free(self); }
 
 Result sound_play(Sound *const self) {
     if (self->state == SOUND_STATE_UNINITIALIZED) return StateErr;
@@ -92,8 +88,7 @@ Result sound_play(Sound *const self) {
     ma_result r;
 
     if ((r = ma_sound_start(&self->sound)) != MA_SUCCESS)
-        return error("miniaudio sound starting error (code: %i)!", r),
-               UnknownErr;
+        return error("miniaudio sound starting error (code: %i)!", r), UnknownErr;
 
     self->state = SOUND_STATE_PLAYING;
     return trace("sound played."), Ok;
@@ -160,9 +155,8 @@ void sound_set_pitch(Sound *const self, float const value) {
 
 EncodedSoundData *sound_get_encoded_data(Sound const *const self) {
     if (self->state == SOUND_STATE_UNINITIALIZED) return NULL;
-    return sound_data_get_type(&self->sound_data) == SOUND_DATA_TYPE_ENCODED
-             ? self->sound_data._self
-             : NULL;
+    return sound_data_get_type(&self->sound_data) == SOUND_DATA_TYPE_ENCODED ? self->sound_data._self
+                                                                             : NULL;
 }
 WaveformSoundData *sound_get_waveform_data(Sound const *const self) {
     if (self->state == SOUND_STATE_UNINITIALIZED) return NULL;
@@ -172,13 +166,11 @@ WaveformSoundData *sound_get_waveform_data(Sound const *const self) {
 }
 NoiseSoundData *sound_get_noise_data(Sound const *const self) {
     if (self->state == SOUND_STATE_UNINITIALIZED) return NULL;
-    return sound_data_get_type(&self->sound_data) == SOUND_DATA_TYPE_NOISE
-             ? self->sound_data._self
-             : NULL;
+    return sound_data_get_type(&self->sound_data) == SOUND_DATA_TYPE_NOISE ? self->sound_data._self
+                                                                           : NULL;
 }
 PulseSoundData *sound_get_pulse_data(Sound const *const self) {
     if (self->state == SOUND_STATE_UNINITIALIZED) return NULL;
-    return sound_data_get_type(&self->sound_data) == SOUND_DATA_TYPE_PULSE
-             ? self->sound_data._self
-             : NULL;
+    return sound_data_get_type(&self->sound_data) == SOUND_DATA_TYPE_PULSE ? self->sound_data._self
+                                                                           : NULL;
 }

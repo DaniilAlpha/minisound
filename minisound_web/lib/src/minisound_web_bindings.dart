@@ -96,6 +96,7 @@ ffi.Pointer<Engine> engine_alloc() => ffi.Pointer(_engine_alloc());
 Future<Result> engine_init(ffi.Pointer<Engine> self, int period_ms) async =>
     Result.fromValue(await _engine_init(self.addr, period_ms));
 void engine_uninit(ffi.Pointer<Engine> self) => _engine_uninit(self.addr);
+void engine_dealloc(ffi.Pointer<Engine> self) => _engine_dealloc(self.addr);
 
 Result engine_start(ffi.Pointer<Engine> self) =>
     Result.fromValue(_engine_start(self.addr));
@@ -167,6 +168,7 @@ final class PulseSoundData extends ffi.Opaque {}
 
 ffi.Pointer<Sound> sound_alloc() => ffi.Pointer(_sound_alloc());
 void sound_unload(ffi.Pointer<Sound> self) => _sound_unload(self.addr);
+void sound_dealloc(ffi.Pointer<Sound> self) => _sound_dealloc(self.addr);
 
 Result sound_play(ffi.Pointer<Sound> self) =>
     Result.fromValue(_sound_play(self.addr));
@@ -245,6 +247,8 @@ ffi.Pointer<Recorder> recorder_alloc(int min_rec_count) =>
 Future<Result> recorder_init(ffi.Pointer<Recorder> self, int period_ms) async =>
     Result.fromValue(await _recorder_init(self.addr, period_ms));
 void recorder_uninit(ffi.Pointer<Recorder> self) => _recorder_uninit(self.addr);
+void recorder_dealloc(ffi.Pointer<Recorder> self) =>
+    _recorder_dealloc(self.addr);
 
 bool recorder_get_is_recording(
         ffi.Pointer<Recorder> self, ffi.Pointer<Rec> rec) =>
@@ -286,6 +290,7 @@ final class Rec extends ffi.Opaque {}
 
 ffi.Pointer<Rec> rec_alloc() => ffi.Pointer(_rec_alloc());
 void rec_uninit(ffi.Pointer<Rec> self) => _rec_uninit(self.addr);
+void rec_dealloc(ffi.Pointer<Rec> self) => _rec_dealloc(self.addr);
 
 Future<Result> rec_end(ffi.Pointer<Rec> self) async =>
     Result.fromValue(await _rec_end(self.addr));
@@ -323,6 +328,8 @@ Future<int> _engine_init(int self, int period_ms) async => (_ccall(
 @JS()
 external void _engine_uninit(int self);
 @JS()
+external void _engine_dealloc(int self);
+@JS()
 external int _engine_start(int self);
 
 @JS()
@@ -341,6 +348,8 @@ external int _engine_generate_pulse(int self, int sound);
 external int _sound_alloc();
 @JS()
 external void _sound_unload(int self);
+@JS()
+external void _sound_dealloc(int self);
 
 @JS()
 external int _sound_play(int self);
@@ -420,6 +429,8 @@ Future<int> _recorder_init(int self, int period_ms) async => (_ccall(
         .then((res) => (res as JSNumber).toDartInt);
 @JS()
 external void _recorder_uninit(int self);
+@JS()
+external void _recorder_dealloc(int self);
 
 @JS()
 external int _recorder_get_is_recording(int self, int rec);
@@ -449,6 +460,8 @@ external int _recorder_pause_rec(int self, int rec);
 external int _rec_alloc();
 @JS()
 external void _rec_uninit(int self);
+@JS()
+external void _rec_dealloc(int self);
 @JS()
 Future<int> _rec_end(int self) => (_ccall(
       "rec_end",

@@ -19,7 +19,7 @@ class FfiRecorder implements PlatformRecorder {
   @override
   void dispose() {
     _binds.recorder_uninit(_self);
-    malloc.free(_self);
+    _binds.recorder_dealloc(_self);
   }
 
   @override
@@ -50,13 +50,13 @@ class FfiRecorder implements PlatformRecorder {
 
     final dataPtr = malloc.allocate<Pointer<Uint8>>(sizeOf<Pointer<Uint8>>());
     if (dataPtr == nullptr) {
-      malloc.free(rec);
+      _binds.rec_dealloc(rec);
       throw MinisoundPlatformOutOfMemoryException();
     }
     final dataSizePtr = malloc.allocate<Size>(sizeOf<Size>());
     if (dataSizePtr == nullptr) {
       malloc.free(dataPtr);
-      malloc.free(rec);
+      _binds.rec_dealloc(rec);
       throw MinisoundPlatformOutOfMemoryException();
     }
 
@@ -80,7 +80,7 @@ class FfiRecorder implements PlatformRecorder {
     if (r != c.Result.Ok) {
       malloc.free(dataSizePtr);
       malloc.free(dataPtr);
-      malloc.free(rec);
+      _binds.rec_dealloc(rec);
       throw MinisoundPlatformException(
           "Failed to save a recording (code: $r).");
     }

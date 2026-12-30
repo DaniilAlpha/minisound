@@ -18,7 +18,7 @@ final class FfiEngine implements PlatformEngine {
   @override
   void dispose() {
     _binds.engine_uninit(_self);
-    malloc.free(_self);
+    _binds.engine_dealloc(_self);
   }
 
   @override
@@ -38,7 +38,7 @@ final class FfiEngine implements PlatformEngine {
     final dataLength = data.lengthInBytes;
     final dataPtr = malloc.allocate<Uint8>(dataLength);
     if (dataPtr == nullptr) {
-      malloc.free(sound);
+      _binds.sound_dealloc(sound);
       throw MinisoundPlatformOutOfMemoryException();
     }
 
@@ -47,7 +47,7 @@ final class FfiEngine implements PlatformEngine {
     final r = _binds.engine_load_sound(_self, sound, dataPtr, dataLength);
     if (r != c.Result.Ok) {
       malloc.free(dataPtr);
-      malloc.free(sound);
+      _binds.sound_dealloc(sound);
       throw MinisoundPlatformException("Failed to load a sound (code: $r).");
     }
 
@@ -61,7 +61,7 @@ final class FfiEngine implements PlatformEngine {
 
     final r = _binds.engine_generate_waveform(_self, sound);
     if (r != c.Result.Ok) {
-      malloc.free(sound);
+      _binds.sound_dealloc(sound);
       throw MinisoundPlatformException("Failed to load a sound (code: $r).");
     }
 
@@ -75,7 +75,7 @@ final class FfiEngine implements PlatformEngine {
 
     final r = _binds.engine_generate_noise(_self, sound, type.toC());
     if (r != c.Result.Ok) {
-      malloc.free(sound);
+      _binds.sound_dealloc(sound);
       throw MinisoundPlatformException("Failed to load a sound (code: $r).");
     }
 
@@ -89,7 +89,7 @@ final class FfiEngine implements PlatformEngine {
 
     final r = _binds.engine_generate_pulse(_self, sound);
     if (r != c.Result.Ok) {
-      malloc.free(sound);
+      _binds.sound_dealloc(sound);
       throw MinisoundPlatformException("Failed to load a sound (code: $r).");
     }
 

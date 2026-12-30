@@ -1,6 +1,6 @@
 name: minisound
 description: A high-level real-time audio library for playback, generation and recording, focusing on ease of use and performance. Based on miniaudio.
-version: 3.0.1
+version: 3.1.0
 repository: https://github.com/DaniilAlpha/minisound/tree/release/minisound
 topics:
   - audio
@@ -21,8 +21,8 @@ dependencies:
   flutter_web_plugins:
     sdk: flutter
   minisound_platform_interface: ^3.0.0
-  minisound_ffi: ^3.0.0
-  minisound_web: ^3.0.0
+  minisound_ffi: ^3.1.0
+  minisound_web: ^3.1.0
   collection: ^1.19.1
 
 dev_dependencies:
@@ -45,4 +45,3 @@ flutter:
         default_package: minisound_ffi
       web:
         default_package: minisound_web
-

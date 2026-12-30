@@ -24,9 +24,7 @@ struct EncodedRecSink {
     size_t *data_size_ptr;
 };
 
-static ma_encoder *encoded_rec_sink_get_enc(EncodedRecSink *const self) {
-    return &self->encoder;
-}
+static ma_encoder *encoded_rec_sink_get_enc(EncodedRecSink *const self) { return &self->encoder; }
 
 static ma_result encoder_on_write(
     ma_encoder *const encoder,
@@ -58,14 +56,10 @@ static ma_result encoder_on_write(
     if (self->pos > *self->data_size_ptr) *self->data_size_ptr = self->pos;
 
     return *out_written_data_size = new_data_size,
-           trace("encoded rec sink wrote %zu bytes.", new_data_size),
-           MA_SUCCESS;
+           trace("encoded rec sink wrote %zu bytes.", new_data_size), MA_SUCCESS;
 }
-static ma_result encoder_on_seek(
-    ma_encoder *const encoder,
-    ma_int64 const off,
-    ma_seek_origin const origin
-) {
+static ma_result
+encoder_on_seek(ma_encoder *const encoder, ma_int64 const off, ma_seek_origin const origin) {
     EncodedRecSink *const self = encoder->pUserData;
 
     // switch (origin) {
@@ -86,9 +80,7 @@ static ma_result encoder_on_seek(
  ** public **
  ************/
 
-EncodedRecSink *encoded_rec_sink_alloc(void) {
-    return malloc0(sizeof(EncodedRecSink));
-}
+EncodedRecSink *encoded_rec_sink_alloc(void) { return malloc0(sizeof(EncodedRecSink)); }
 Result encoded_rec_sink_init(
     EncodedRecSink *const self,
     AudioEncoding const encoding,
@@ -119,15 +111,13 @@ Result encoded_rec_sink_init(
              &encoder_config,
              &self->encoder
          )) != MA_SUCCESS)
-        return self->data_ptr = NULL,
-               error("miniaudio encoder initialization error (code: %i)!", r),
+        return self->data_ptr = NULL, error("miniaudio encoder initialization error (code: %i)!", r),
                UnknownErr;
 
     return info("encoded rec sink initialized."), Ok;
 }
-void encoded_rec_sink_uninit(EncodedRecSink *const self) {
-    ma_encoder_uninit(&self->encoder);
-}
+void encoded_rec_sink_uninit(EncodedRecSink *const self) { ma_encoder_uninit(&self->encoder); }
+void encoded_rec_sink_dealloc(EncodedRecSink *const self) { free(self); }
 
 RecSink encoded_rec_sink_ww_rec_sink(EncodedRecSink *const self) WRAP_BODY(
     RecSink,

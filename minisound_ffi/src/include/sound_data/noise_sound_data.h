@@ -16,14 +16,15 @@ typedef enum NoiseType {
 
 NoiseSoundData *noise_sound_data_alloc(void);
 Result noise_sound_data_init(
-    NoiseSoundData *const self,
-    NoiseType const type,
+    NoiseSoundData *self,
+    NoiseType type,
 
-    int const format,
-    uint32_t const channels
+    int format,
+    uint32_t channels
 );
-void noise_sound_data_uninit(NoiseSoundData *const self);
+void noise_sound_data_uninit(NoiseSoundData *self);
+void noise_sound_data_dealloc(NoiseSoundData *self);
 
-SoundData noise_sound_data_ww_sound_data(NoiseSoundData *const self);
+SoundData noise_sound_data_ww_sound_data(NoiseSoundData *self);
 
 #endif

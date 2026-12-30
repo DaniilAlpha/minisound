@@ -12,12 +12,12 @@ typedef enum SoundDataType {
     SOUND_DATA_TYPE_NOISE,
     SOUND_DATA_TYPE_PULSE
 } SoundDataType;
-#define SOUND_DATA_INTERFACE(Self)                                             \
-    {                                                                          \
-        SoundDataType const type;                                              \
-                                                                               \
-        void *(*const get_ds)(Self *const);                                    \
-        void (*const uninit)(Self *const);                                     \
+#define SOUND_DATA_INTERFACE(Self)                                                                  \
+    {                                                                                               \
+        SoundDataType const type;                                                                   \
+                                                                                                    \
+        void *(*const get_ds)(Self *);                                                              \
+        void (*const uninit)(Self *);                                                               \
     }
 WRAPPER(SoundData, SOUND_DATA_INTERFACE);
 
