@@ -1,5 +1,10 @@
 # Change Log
 
+## 3.1.0
+
+- Update dependencies.
+- Improve how memory deallocation handled on the native side.
+
 ## 3.0.1
 
 - Fix `useDebugBuild` being mandatory in the web loader script.
