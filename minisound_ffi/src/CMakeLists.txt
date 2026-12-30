@@ -78,7 +78,7 @@ if(EMSCRIPTEN)
     > $<$<CONFIG:Release>:
         -O3 -flto
     >
-    -fno-rtti -fno-exceptions -sWASM_WORKERS)
+        -fno-rtti -fno-exceptions -sWASM_WORKERS -pthread)
     target_link_options(${MAIN_LIB} PUBLIC
     $<$<CONFIG:Debug>:
         -Og -g3 -gsource-map
@@ -86,12 +86,12 @@ if(EMSCRIPTEN)
     > $<$<CONFIG:Release>:
         -O3 -fltp
     >
-    -fno-rtti -fno-exceptions
-    -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=ccall
-    -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1mb -sMAXIMUM_MEMORY=1gb
-    -sNO_DEFAULT_TO_CXX -sNO_FILESYSTEM -sNO_FETCH_SUPPORT_INDEXEDDB
-    -sWASM_WORKERS -sAUDIO_WORKLET -sASYNCIFY -sASYNCIFY_STACK_SIZE=131072
-    -sSTACK_OVERFLOW_CHECK=1)
+        -fno-rtti -fno-exceptions -pthread
+        -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=ccall
+        -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1mb -sMAXIMUM_MEMORY=1gb
+        -sNO_DEFAULT_TO_CXX -sNO_FILESYSTEM -sNO_FETCH_SUPPORT_INDEXEDDB
+        -sWASM_WORKERS -sAUDIO_WORKLET -sASYNCIFY -sASYNCIFY_STACK_SIZE=131072
+        -sSTACK_OVERFLOW_CHECK=1)
 endif()
 
 if(EMSCRIPTEN)

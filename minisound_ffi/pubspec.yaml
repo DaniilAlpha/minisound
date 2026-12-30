@@ -1,7 +1,7 @@
 publish_to: none
 name: minisound_ffi
 description: FFI implementation of the Minisound package.
-version: 3.0.0
+version: 3.1.0
 repository: https://github.com/DaniilAlpha/minisound/tree/release/minisound_ffi
 
 #####
