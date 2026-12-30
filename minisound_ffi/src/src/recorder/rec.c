@@ -39,8 +39,7 @@ struct Rec {
  ************/
 
 Rec *rec_alloc(void) { return malloc0(sizeof(Rec)); }
-Result
-rec_init(Rec *const self, RecSink const rec_sink, ma_device *const device) {
+Result rec_init(Rec *const self, RecSink const rec_sink, ma_device *const device) {
     if (self->state != REC_STATE_UNINITIALIZED) return Ok;
 
     ma_result r;
@@ -54,13 +53,8 @@ rec_init(Rec *const self, RecSink const rec_sink, ma_device *const device) {
         device->sampleRate,
         encoder->config.sampleRate
     );
-    if ((r = ma_data_converter_init(&conv_config, NULL, &self->conv)) !=
-        MA_SUCCESS)
-        return error(
-                   "miniaudio data converter initialization error (code: %i)!",
-                   r
-               ),
-               UnknownErr;
+    if ((r = ma_data_converter_init(&conv_config, NULL, &self->conv)) != MA_SUCCESS)
+        return error("miniaudio data converter initialization error (code: %i)!", r), UnknownErr;
 
     self->rec_sink = rec_sink;
 
@@ -72,22 +66,15 @@ void rec_uninit(Rec *const self) {
 
     if (self->state != REC_STATE_ENDED) rec_end(self);
 
-    if (self->conv_buf)
-        free(self->conv_buf), self->conv_buf = NULL,
-                              self->conv_buf_len_frames = 0;
+    if (self->conv_buf) free(self->conv_buf), self->conv_buf = NULL, self->conv_buf_len_frames = 0;
     ma_data_converter_uninit(&self->conv, NULL);
 
     self->state = REC_STATE_UNINITIALIZED;
 }
+void rec_dealloc(Rec *const self) { free(self); }
 
-Result rec_write_raw(
-    Rec *const self,
-    uint8_t const *const data,
-    size_t const data_len_frames
-) {
-    if (self->state == REC_STATE_UNINITIALIZED ||
-        self->state == REC_STATE_ENDED)
-        return StateErr;
+Result rec_write_raw(Rec *const self, uint8_t const *const data, size_t const data_len_frames) {
+    if (self->state == REC_STATE_UNINITIALIZED || self->state == REC_STATE_ENDED) return StateErr;
 
     ma_result r;
 
@@ -97,21 +84,15 @@ Result rec_write_raw(
              data_len_frames,
              &required_conv_buf_len_frames
          )) != MA_SUCCESS)
-        return error(
-                   "miniaudio data conversion size estimate error (code: %i)!",
-                   r
-               ),
-               UnknownErr;
+        return error("miniaudio data conversion size estimate error (code: %i)!", r), UnknownErr;
 
     if (self->conv_buf_len_frames < required_conv_buf_len_frames) {
         ma_encoder const *const encoder = rec_sink_get_enc(&self->rec_sink);
 
         if (self->conv_buf) free(self->conv_buf);
         self->conv_buf = malloc(
-            required_conv_buf_len_frames * ma_get_bytes_per_frame(
-                                               encoder->config.format,
-                                               encoder->config.channels
-                                           )
+            required_conv_buf_len_frames *
+            ma_get_bytes_per_frame(encoder->config.format, encoder->config.channels)
         );
         if (!self->conv_buf) return OutOfMemErr;
 
@@ -127,8 +108,7 @@ Result rec_write_raw(
              self->conv_buf,
              &res_conv_data_len_frames
          )) != MA_SUCCESS)
-        return error("miniaudio data conversion error (code: %i)!", r),
-               UnknownErr;
+        return error("miniaudio data conversion error (code: %i)!", r), UnknownErr;
 
     if ((r = ma_encoder_write_pcm_frames(
              rec_sink_get_enc(&self->rec_sink),
@@ -136,8 +116,7 @@ Result rec_write_raw(
              res_conv_data_len_frames,
              NULL
          )) != MA_SUCCESS)
-        return error("miniaudio encoder writing error (code: %i)!", r),
-               UnknownErr;
+        return error("miniaudio encoder writing error (code: %i)!", r), UnknownErr;
 
     return Ok;
 }

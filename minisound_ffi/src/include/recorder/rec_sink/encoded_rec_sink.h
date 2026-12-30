@@ -13,17 +13,18 @@ typedef struct EncodedRecSink EncodedRecSink;
 
 EncodedRecSink *encoded_rec_sink_alloc(void);
 Result encoded_rec_sink_init(
-    EncodedRecSink *const self,
-    AudioEncoding const encoding,
-    SampleFormat const sample_format,
-    uint32_t const channel_count,
-    uint32_t const sample_rate,
+    EncodedRecSink *self,
+    AudioEncoding encoding,
+    SampleFormat sample_format,
+    uint32_t channel_count,
+    uint32_t sample_rate,
 
-    uint8_t **const data_ptr,
-    size_t *const data_size_ptr
+    uint8_t **data_ptr,
+    size_t *data_size_ptr
 );
-void encoded_rec_sink_uninit(EncodedRecSink *const self);
+void encoded_rec_sink_uninit(EncodedRecSink *self);
+void encoded_rec_sink_dealloc(EncodedRecSink *self);
 
-RecSink encoded_rec_sink_ww_rec_sink(EncodedRecSink *const self);
+RecSink encoded_rec_sink_ww_rec_sink(EncodedRecSink *self);
 
 #endif

@@ -29,7 +29,7 @@ sealed class FfiSound implements PlatformSound {
   @override
   void unload() {
     _binds.sound_unload(_self);
-    malloc.free(_self);
+    _binds.sound_dealloc(_self);
   }
 
   @override

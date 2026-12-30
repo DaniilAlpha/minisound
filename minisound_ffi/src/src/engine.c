@@ -42,8 +42,7 @@ Result engine_init(Engine *const self, uint32_t const period_ms) {
     config.periodSizeInMilliseconds = period_ms;
     config.noAutoStart = true;
     if ((r = ma_engine_init(&config, &self->engine)) != MA_SUCCESS)
-        return error("miniaudio engine initialization error (code: %i)!", r),
-               UnknownErr;
+        return error("miniaudio engine initialization error (code: %i)!", r), UnknownErr;
 
     self->state = ENGINE_STATE_INITIALIZED;
     return info("engine initialized."), Ok;
@@ -54,6 +53,7 @@ void engine_uninit(Engine *const self) {
     ma_engine_uninit(&self->engine);
     self->state = ENGINE_STATE_UNINITIALIZED;
 }
+void engine_dealloc(Engine *const self) { free(self); }
 
 Result engine_start(Engine *const self) {
     ma_result r;
@@ -62,8 +62,7 @@ Result engine_start(Engine *const self) {
     if (self->state == ENGINE_STATE_STARTED) return Ok;
 
     if ((r = ma_engine_start(&self->engine)) != MA_SUCCESS)
-        return error("miniaudio engine starting error (code: %i)!", r),
-               UnknownErr;
+        return error("miniaudio engine starting error (code: %i)!", r), UnknownErr;
 
     self->state = ENGINE_STATE_STARTED;
     return info("engine started."), Ok;
@@ -81,17 +80,12 @@ Result engine_load_sound(
     if (encoded == NULL) return OutOfMemErr;
 
     UNROLL_CLEANUP(encoded_sound_data_init(encoded, data, data_size), {
-        free(encoded);
+        encoded_sound_data_dealloc(encoded);
     });
 
-    UNROLL_CLEANUP(
-        sound_init(
-            sound,
-            encoded_sound_data_ww_sound_data(encoded),
-            &self->engine
-        ),
-        { encoded_sound_data_uninit(encoded), free(encoded); }
-    );
+    UNROLL_CLEANUP(sound_init(sound, encoded_sound_data_ww_sound_data(encoded), &self->engine), {
+        encoded_sound_data_uninit(encoded), encoded_sound_data_dealloc(encoded);
+    });
 
     return info("sound loaded."), Ok;
 }
@@ -109,25 +103,16 @@ Result engine_generate_waveform(Engine *const self, Sound *const sound) {
             self->engine.pDevice->playback.channels,
             self->engine.pDevice->sampleRate
         ),
-        { free(waveform); }
+        { waveform_sound_data_dealloc(waveform); }
     );
 
-    UNROLL_CLEANUP(
-        sound_init(
-            sound,
-            waveform_sound_data_ww_sound_data(waveform),
-            &self->engine
-        ),
-        { waveform_sound_data_uninit(waveform), free(waveform); }
-    );
+    UNROLL_CLEANUP(sound_init(sound, waveform_sound_data_ww_sound_data(waveform), &self->engine), {
+        waveform_sound_data_uninit(waveform), waveform_sound_data_dealloc(waveform);
+    });
 
     return info("waveform generated."), Ok;
 }
-Result engine_generate_noise(
-    Engine *const self,
-    Sound *const sound,
-    NoiseType const type
-) {
+Result engine_generate_noise(Engine *const self, Sound *const sound, NoiseType const type) {
     if (self->state == ENGINE_STATE_UNINITIALIZED) return StateErr;
 
     NoiseSoundData *const noise = noise_sound_data_alloc();
@@ -140,12 +125,11 @@ Result engine_generate_noise(
             self->engine.pDevice->playback.format,
             self->engine.pDevice->playback.channels
         ),
-        { free(noise); }
+        { noise_sound_data_dealloc(noise); }
     );
-    UNROLL_CLEANUP(
-        sound_init(sound, noise_sound_data_ww_sound_data(noise), &self->engine),
-        { noise_sound_data_uninit(noise), free(noise); }
-    );
+    UNROLL_CLEANUP(sound_init(sound, noise_sound_data_ww_sound_data(noise), &self->engine), {
+        noise_sound_data_uninit(noise), noise_sound_data_dealloc(noise);
+    });
 
     return info("noise generated."), Ok;
 }
@@ -155,12 +139,11 @@ Result engine_generate_pulse(Engine *const self, Sound *const sound) {
     PulseSoundData *const pulse = pulse_sound_data_alloc();
     if (pulse == NULL) return OutOfMemErr;
 
-    UNROLL_CLEANUP(pulse_sound_data_init(pulse), { free(pulse); });
+    UNROLL_CLEANUP(pulse_sound_data_init(pulse), { pulse_sound_data_dealloc(pulse); });
 
-    UNROLL_CLEANUP(
-        sound_init(sound, pulse_sound_data_ww_sound_data(pulse), &self->engine),
-        { pulse_sound_data_uninit(pulse), free(pulse); }
-    );
+    UNROLL_CLEANUP(sound_init(sound, pulse_sound_data_ww_sound_data(pulse), &self->engine), {
+        pulse_sound_data_uninit(pulse), pulse_sound_data_dealloc(pulse);
+    });
 
     return info("pulse generated."), Ok;
 }

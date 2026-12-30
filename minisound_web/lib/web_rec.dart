@@ -20,7 +20,7 @@ class WebRec implements PlatformRec {
     malloc.free(_dataSizePtr);
 
     _binds.rec_uninit(_self);
-    malloc.free(_self);
+    _binds.rec_dealloc(_self);
   }
 
   @override
@@ -29,12 +29,12 @@ class WebRec implements PlatformRec {
 
     final r = await _binds.rec_end(_self);
     if (r != c.Result.Ok) {
-      malloc.free(_dataPtr.value);
+      malloc.free(_dataPtr);
       throw MinisoundPlatformException("Failed to and a recording (code: $r).");
     }
 
     data = Uint8List.fromList(_dataPtr.value.asTypedList(_dataSizePtr.value));
-    malloc.free(_dataPtr.value);
+    malloc.free(_dataPtr);
     _dataPtr.value = nullptr.cast();
 
     return data!;

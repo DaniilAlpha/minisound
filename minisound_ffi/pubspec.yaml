@@ -11,13 +11,13 @@ environment:
   flutter: ">=3.3.0"
 
 dependencies:
-  ffi: ^2.1.4
+  ffi: ^2.2.0
   minisound_platform_interface:
     path: ../minisound_platform_interface
 
 dev_dependencies:
   flutter_lints: ^6.0.0
-  ffigen: ^20.1.1
+  ffigen: ^23.0.0
 
 #####
 
@@ -43,7 +43,7 @@ ffigen:
     // ignore_for_file: sort_constructors_first
     // ignore_for_file: unused_element, unused_field
   compiler-opts:
-    - -I/usr/lib/clang/21/include/
+    - -I/usr/lib/clang/23/include/
     - -I./src/include/
     - -I./src/external/result/
     - -I./src/external/woodi/

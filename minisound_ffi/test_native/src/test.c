@@ -35,11 +35,7 @@ int sleep(size_t const ms) {
     );
 }
 
-Result load_file(
-    char const *const file_path,
-    uint8_t **const out_buf,
-    size_t *const out_buf_len
-) {
+Result load_file(char const *const file_path, uint8_t **const out_buf, size_t *const out_buf_len) {
     FILE *const file = fopen(file_path, "rb");
     if (file == NULL) return FileReadingErr;
 
@@ -63,21 +59,15 @@ MiunteResult setup_test() {
     engine = engine_alloc();
     MIUNTE_EXPECT(engine != NULL, "engine should be allocated properly");
 
-    MIUNTE_EXPECT(
-        engine_init(engine, 33) == Ok,
-        "engine initialization should not fail"
-    );
-    MIUNTE_EXPECT(
-        engine_start(engine) == Ok,
-        "engine starting should not fail"
-    );
+    MIUNTE_EXPECT(engine_init(engine, 33) == Ok, "engine initialization should not fail");
+    MIUNTE_EXPECT(engine_start(engine) == Ok, "engine starting should not fail");
     sleep(200);
 
     MIUNTE_PASS();
 }
 
 MiunteResult teardown_test() {
-    engine_uninit(engine), free(engine), engine = NULL;
+    engine_uninit(engine), engine_dealloc(engine), engine = NULL;
 
     MIUNTE_PASS();
 }
@@ -106,10 +96,7 @@ MiunteResult test_encoded_sounds() {
 
         uint8_t *buf;
         size_t buf_len;
-        MIUNTE_EXPECT(
-            load_file(paths[i], &buf, &buf_len) == Ok,
-            "file loading should not fail"
-        );
+        MIUNTE_EXPECT(load_file(paths[i], &buf, &buf_len) == Ok, "file loading should not fail");
 
         MIUNTE_EXPECT(
             engine_load_sound(engine, sound, buf, buf_len) == Ok,
@@ -134,8 +121,7 @@ MiunteResult test_encoded_sounds() {
         } else {
             MIUNTE_EXPECT(
                 !sound_get_is_playing(sound) &&
-                    fabs(sound_get_cursor(sound) - sound_get_duration(sound)) <=
-                        0.066,
+                    fabs(sound_get_cursor(sound) - sound_get_duration(sound)) <= 0.066,
                 "sound should be ended right here"
             );
         }
@@ -154,33 +140,27 @@ MiunteResult test_encoded_sounds() {
             sleep(3000);
 
             MIUNTE_EXPECT(
-                sound_get_is_playing(sound) &&
-                    fabs(sound_get_cursor(sound) - 18.0) <= 0.066,
+                sound_get_is_playing(sound) && fabs(sound_get_cursor(sound) - 18.0) <= 0.066,
                 "sound should be playing at 18s right here"
             );
         }
 
-        sound_unload(sound);
+        sound_unload(sound), sound_dealloc(sound);
         free(buf), buf = NULL;
-        free(sound);
     }
 
     MIUNTE_PASS();
 }
 MiunteResult test_looping() {
     static size_t const loop_delay_ms = 250;
-    static char const *const path =
-        "./minisound/example/assets/laser_shoot.wav";
+    static char const *const path = "./minisound/example/assets/laser_shoot.wav";
 
     Sound *const sound = sound_alloc();
     MIUNTE_EXPECT(sound != NULL, "sound should be allocated properly");
 
     uint8_t *buf;
     size_t buf_len;
-    MIUNTE_EXPECT(
-        load_file(path, &buf, &buf_len) == Ok,
-        "file loading should not fail"
-    );
+    MIUNTE_EXPECT(load_file(path, &buf, &buf_len) == Ok, "file loading should not fail");
 
     MIUNTE_EXPECT(
         engine_load_sound(engine, sound, buf, buf_len) == Ok,
@@ -188,22 +168,12 @@ MiunteResult test_looping() {
     );
 
     encoded_sound_data_set_looped(sound_get_encoded_data(sound), true, 0);
-    MIUNTE_EXPECT(
-        sound_play(sound) == Ok,
-        "sound looped playing should not fail"
-    );
+    MIUNTE_EXPECT(sound_play(sound) == Ok, "sound looped playing should not fail");
 
     sleep((600) * 3);
 
-    encoded_sound_data_set_looped(
-        sound_get_encoded_data(sound),
-        true,
-        loop_delay_ms
-    );
-    MIUNTE_EXPECT(
-        sound_play(sound) == Ok,
-        "sound looped playing should not fail"
-    );
+    encoded_sound_data_set_looped(sound_get_encoded_data(sound), true, loop_delay_ms);
+    MIUNTE_EXPECT(sound_play(sound) == Ok, "sound looped playing should not fail");
 
     sleep((600 + loop_delay_ms) * 3);
 
@@ -212,9 +182,8 @@ MiunteResult test_looping() {
         "looped sound should still be playing after several times"
     );
 
-    sound_unload(sound);
+    sound_unload(sound), sound_dealloc(sound);
     free(buf), buf = NULL;
-    free(sound);
 
     MIUNTE_PASS();
 }
@@ -228,22 +197,15 @@ MiunteResult test_generated_waveform_sounds() {
             engine_generate_waveform(engine, sound) == Ok,
             "sound generation should not fail"
         );
-        waveform_sound_data_set_type(
-            sound_get_waveform_data(sound),
-            WAVEFORM_TYPE_SINE
-        );
+        waveform_sound_data_set_type(sound_get_waveform_data(sound), WAVEFORM_TYPE_SINE);
         waveform_sound_data_set_freq(sound_get_waveform_data(sound), freqs[i]);
         MIUNTE_EXPECT(sound_play(sound) == Ok, "sound playing should not fail");
 
-        MIUNTE_EXPECT(
-            sound_get_duration(sound) == 0.0,
-            "generated sounds should be durationless"
-        );
+        MIUNTE_EXPECT(sound_get_duration(sound) == 0.0, "generated sounds should be durationless");
 
         sleep(200);
 
-        sound_unload(sound);
-        free(sound);
+        sound_unload(sound), sound_dealloc(sound);
     }
 
     MIUNTE_PASS();
@@ -258,15 +220,11 @@ MiunteResult test_generated_noise_sounds() {
     );
     MIUNTE_EXPECT(sound_play(sound) == Ok, "sound playing should not fail");
 
-    MIUNTE_EXPECT(
-        sound_get_duration(sound) == 0.0,
-        "generated sounds should be durationless"
-    );
+    MIUNTE_EXPECT(sound_get_duration(sound) == 0.0, "generated sounds should be durationless");
 
     sleep(1000);
 
-    sound_unload(sound);
-    free(sound);
+    sound_unload(sound), sound_dealloc(sound);
 
     MIUNTE_PASS();
 }
@@ -284,17 +242,14 @@ MiunteResult test_generated_pulse_sounds() {
         sound_set_volume(sound, 0.3);
         MIUNTE_EXPECT(sound_play(sound) == Ok, "sound playing should not fail");
 
-        MIUNTE_EXPECT(
-            sound_get_duration(sound) == 0.0,
-            "generated sounds should be durationless"
-        );
+        MIUNTE_EXPECT(sound_get_duration(sound) == 0.0, "generated sounds should be durationless");
 
         sleep(250);
 
         sound_unload(sound);
     }
 
-    free(sound);
+    sound_dealloc(sound);
 
     MIUNTE_PASS();
 }
@@ -313,14 +268,8 @@ MiunteResult test_encoded_recs() {
     Recorder *const recorder = recorder_alloc(lenof(rec_params) * 3);
     MIUNTE_EXPECT(recorder, "recorder should be allocated properly");
 
-    MIUNTE_EXPECT(
-        recorder_init(recorder, 33) == Ok,
-        "recorder initialization should not fail"
-    );
-    MIUNTE_EXPECT(
-        recorder_start(recorder) == Ok,
-        "recorder starting should not fail"
-    );
+    MIUNTE_EXPECT(recorder_init(recorder, 33) == Ok, "recorder initialization should not fail");
+    MIUNTE_EXPECT(recorder_start(recorder) == Ok, "recorder starting should not fail");
 
     struct {
         Rec *rec;
@@ -345,14 +294,12 @@ MiunteResult test_encoded_recs() {
         );
     }
     sleep(2000);
-    for (size_t i = 0; i < lenof(recs); i++)
-        recorder_pause_rec(recorder, recs[i].rec);
+    for (size_t i = 0; i < lenof(recs); i++) recorder_pause_rec(recorder, recs[i].rec);
     sleep(1000);
-    for (size_t i = 0; i < lenof(recs); i++)
-        recorder_resume_rec(recorder, recs[i].rec);
+    for (size_t i = 0; i < lenof(recs); i++) recorder_resume_rec(recorder, recs[i].rec);
     sleep(2000);
     for (size_t i = 0; i < lenof(recs); i++) {
-        rec_uninit(recs[i].rec), free(recs[i].rec);
+        rec_uninit(recs[i].rec), rec_dealloc(recs[i].rec);
 
         char filename[] = "./minisound_ffi/test_native/rec#.EXTENSION";
         strchr(filename, '#')[0] = '0' + i;
@@ -373,7 +320,7 @@ MiunteResult test_encoded_recs() {
         free(recs[i].data);
     }
 
-    recorder_uninit(recorder), free(recorder);
+    recorder_uninit(recorder), recorder_dealloc(recorder);
 
     MIUNTE_PASS();
 }
